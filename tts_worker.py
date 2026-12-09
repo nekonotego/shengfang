@@ -191,32 +191,62 @@ class Mock:
 # ---------------- Qwen3-TTS ----------------
 
 class Qwen:
-    """两个模型（预设音色 / 声音设计）按需加载，同一时间显存里只留一个。"""
+    """两个模型（预设音色 / 声音设计）按需加载，同一时间显存里只留一个。
+
+    有 NVIDIA 显卡时用 faster-qwen3-tts：同一套模型权重，用 CUDA Graphs 把每一步解码
+    录成一张图重放。RTX 5060 Laptop 上实测从 0.11 倍实时提到 1.3 倍实时，约快 11 倍
+    （一句 5 秒的法语从 42 秒降到 3.8 秒），显存只多 0.3 GB。不需要 flash-attention。
+    没有显卡、或这个包没装上时，退回官方的 qwen_tts，功能一样，只是慢。
+    """
 
     def __init__(self):
         self.model = None
         self.mode = None
+        self.fast = False
 
     def _load(self, mode):
         import torch
-        from qwen_tts import Qwen3TTSModel
         if self.mode == mode:
             return
         self.model = None
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
-            kw = dict(device_map="cuda:0", dtype=torch.bfloat16)
-        else:
-            kw = dict(device_map="cpu", dtype=torch.float32)
-        # 官方示例还传了 attn_implementation="flash_attention_2"，它在 Windows 上很难装，这里不用
-        self.model = Qwen3TTSModel.from_pretrained(QWEN_MODELS[mode], **kw)
+            try:
+                from faster_qwen3_tts import FasterQwen3TTS
+                self.model = FasterQwen3TTS.from_pretrained(QWEN_MODELS[mode], device="cuda",
+                                                            dtype=torch.bfloat16)
+                self.fast = True
+                self._warmup(mode)
+            except ImportError:
+                self.model = None
+        if self.model is None:
+            from qwen_tts import Qwen3TTSModel
+            if torch.cuda.is_available():
+                kw = dict(device_map="cuda:0", dtype=torch.bfloat16)
+            else:
+                kw = dict(device_map="cpu", dtype=torch.float32)
+            self.model = Qwen3TTSModel.from_pretrained(QWEN_MODELS[mode], **kw)
+            self.fast = False
         self.mode = mode
+        STATE["note"] = "faster-qwen3-tts（CUDA Graphs）" if self.fast else "qwen_tts（未加速）"
+
+    def _warmup(self, mode):
+        """加载后先空跑一次。第一次生成要捕获 CUDA 图，会打乱随机数：实测同一个种子，
+        第一次和之后的输出不一样，而之后每次都逐点相同。"角色"靠种子固定说话人，
+        所以必须把这第一次在加载时就用掉，别让它落在用户的生成上。"""
+        if hasattr(self.model, "warmup"):
+            self.model.warmup()
+        if mode == "preset":
+            self.model.generate_custom_voice(text="Hello.", speaker="Ryan", language="English")
+        elif mode == "design":
+            self.model.generate_voice_design(text="Hello.", instruct="A calm adult voice.", language="English")
 
     def load(self):
         import torch
         self._load("preset")
         STATE.update(device="cuda" if torch.cuda.is_available() else "cpu",
-                     speakers=list(self.model.get_supported_speakers() or []))
+                     speakers=list(self.model.get_supported_speakers() or [])
+                     if hasattr(self.model, "get_supported_speakers") else [])
 
     def synth(self, req):
         import numpy as np
@@ -234,17 +264,18 @@ class Qwen:
             if req.get("seed") is not None:
                 torch.manual_seed(int(req["seed"]))
             if mode == "clone":
-                # 有参考文本时用 ICL 模式（更像），没有就只用说话人向量
+                # 有参考文本时用 ICL 模式（更像），没有就只用说话人向量。两个库的参数名不一样
+                only_xvec = {"xvec_only": not ref_text} if self.fast else {"x_vector_only_mode": not ref_text}
                 wavs, sr = self.model.generate_voice_clone(
                     text=chunk, language=lang, ref_audio=ref,
-                    ref_text=ref_text or None, x_vector_only_mode=not ref_text)
+                    ref_text=ref_text or ("" if self.fast else None), **only_xvec)
             elif mode == "design":
                 wavs, sr = self.model.generate_voice_design(text=chunk, language=lang, instruct=instruct)
             elif instruct:
                 wavs, sr = self.model.generate_custom_voice(text=chunk, language=lang, speaker=req["voice"], instruct=instruct)
             else:
                 wavs, sr = self.model.generate_custom_voice(text=chunk, language=lang, speaker=req["voice"])
-            pieces.append(np.asarray(wavs[0], dtype="float32"))
+            pieces.append(np.asarray(wavs[0], dtype="float32").reshape(-1))
             pieces.append(np.zeros(int(sr * 0.12), dtype="float32"))
         return np.concatenate(pieces[:-1]), sr
 

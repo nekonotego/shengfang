@@ -7,9 +7,11 @@ and nothing you type or record ever leaves the computer.
 It was built for one specific need: Japanese, English and Chinese speech that sounds like a
 person talking, not like an AI reading aloud.
 
-Earlier versions also generated sound effects and music. Both were removed: the sound-effect
-model is licensed for non-commercial use only, and the music model pinned an old torch on
-Windows and took about 17 GB on its own. [THIRD_PARTY.md](THIRD_PARTY.md) has the details.
+**Sound effects and music: coming soon.** Earlier versions generated both, and both were
+removed: the sound-effect model is licensed for non-commercial use only, and the music model
+pinned an old torch on Windows and took about 17 GB on its own
+([THIRD_PARTY.md](THIRD_PARTY.md) has the details). They'll come back once there are models
+whose licences allow commercial use; the timeline already has tracks waiting for them.
 
 > **Status:** works, used daily by its author, rough around the edges. Windows + NVIDIA only
 > for the good engines. All four engines are under licences that permit commercial use; read
@@ -155,6 +157,15 @@ sm_90, so on a Blackwell card the engine ran on the CPU without saying so. The s
 `setuptools<81`: the PerTh watermarker imports `pkg_resources`, and without it
 `perth.PerthImplicitWatermarker` is silently `None` and the model refuses to load.
 
+**Qwen3-TTS pins `transformers==5.15.1`.** faster-qwen3-tts brings `qwen-tts-hf`, a build of
+Qwen3-TTS patched for Transformers 5, and declares `transformers>=5.15.1,<6`. Transformers 5.20
+removed `rope_theta` from the config objects that patch reads, and loading dies with
+`AttributeError: 'MimiConfig' object has no attribute 'rope_theta'`. It also replaces the
+upstream `qwen-tts` package (both provide `qwen_tts`), so the setup uninstalls that first.
+The engine warms up once right after loading: the first generation captures the CUDA graphs
+and consumes random numbers, so without it the same seed would give a different voice on the
+first line than on every later one — which would break characters.
+
 **CosyVoice 3 runs on Python 3.10, not 3.12.** `pyworld` ships no cp312 wheel for Windows, so
 pip tries to compile it and stops with *"Microsoft Visual C++ 14.0 or greater is required"*.
 Rather than make everyone install several gigabytes of build tools, the script uses 3.10,
@@ -231,10 +242,12 @@ Measured on an RTX 5060 Laptop (8 GB), November–December 2026:
 |---|---|---|
 | Japanese (Irodori v4.1-Small) | about 1 min | real-time or faster |
 | English (Chatterbox) | about 2 min | about 5× the length of the audio |
-| Korean / French / Spanish / Italian (Qwen3-TTS) | about 1 min | 7–10× the length of the audio |
+| Korean / French / Spanish / Italian (Qwen3-TTS) | about 30 s | about 1.3× real-time |
 
-Qwen3-TTS is the slowest: a five-second line takes 30–60 seconds. The first line after
-loading an engine is slower again while it warms up. That is fine for a handful
+Qwen3-TTS runs through [faster-qwen3-tts](https://github.com/andimarafioti/faster-qwen3-tts),
+which replays each decoding step as a captured CUDA graph. Same weights, same output quality;
+on this machine it went from 0.11× to 1.3× real-time — a five-second French line dropped from
+42 seconds to 3.8. The first line after loading an engine is slower while it warms up. That is fine for a handful
 of lines and tedious for a long script.
 
 ## Privacy
@@ -270,8 +283,9 @@ non-commercial models were left out, are in [THIRD_PARTY.md](THIRD_PARTY.md).
 不按字收费，输入的文字和录的音都不会离开这台电脑。
 
 做它的起因很具体：要日语、英语、中文的**真人感**配音，不是 AI 念稿那种调子。
-（早期版本带过音效和音乐生成，后来去掉了——音效那个模型是非商用许可，
-音乐那个在 Windows 上硬锁旧版 torch 且独占十几 GB，都不值得留。详见 THIRD_PARTY.md。）
+**音效和音乐生成：即将推出。**早期版本带过这两样，后来去掉了——音效那个模型是非商用许可，
+音乐那个在 Windows 上硬锁旧版 torch 且独占十几 GB。详见 THIRD_PARTY.md。等找到许可允许商用的模型就接回来，
+对轨页上已经给它们留好了轨道。
 
 **四个引擎，各管一摊**
 
@@ -334,9 +348,9 @@ non-commercial models were left out, are in [THIRD_PARTY.md](THIRD_PARTY.md).
 
 作った理由ははっきりしています。日本語・英語・中国語で、**人が喋っているように聞こえる**
 音声が欲しかったからです。AI が原稿を読み上げるあの調子ではなく。
-（初期の版には効果音と音楽の生成もありましたが、外しました。効果音のモデルは非商用
-ライセンスで、音楽のほうは Windows で古い torch に固定され十数 GB を占有したためです。
-詳細は THIRD_PARTY.md にあります。）
+**効果音と音楽の生成：近日公開。**初期の版にはこの二つもありましたが、外しました。効果音のモデルは非商用
+ライセンスで、音楽のほうは Windows で古い torch に固定され十数 GB を占有したためです（詳細は THIRD_PARTY.md）。
+商用利用が認められたモデルが見つかりしだい戻します。タイムラインには専用のトラックを用意してあります。
 
 **四つのエンジン、それぞれの担当**
 

@@ -395,6 +395,10 @@
 
     /* 轨道名和语言组标签 */
     "音效": "Sound effects",
+    "音效 · 即将推出": "Sound effects · coming soon",
+    "音乐 · 即将推出": "Music · coming soon",
+    "音效和音乐生成：即将推出。": "Sound effects and music: coming soon.",
+    "正在挑选许可允许商用的模型，接好之后会出现在这里。": "We're picking models whose licences allow commercial use; they'll show up here once they're in.",
     "音乐": "Music",
     "日本語 · Qwen3": "Japanese · Qwen3",
     "English · Qwen3": "English · Qwen3",
@@ -764,6 +768,10 @@
 
     /* 轨道名和语言组标签 */
     "音效": "効果音",
+    "音效 · 即将推出": "効果音 · 近日公開",
+    "音乐 · 即将推出": "音楽 · 近日公開",
+    "音效和音乐生成：即将推出。": "効果音と音楽の生成：近日公開。",
+    "正在挑选许可允许商用的模型，接好之后会出现在这里。": "商用利用が認められたモデルを選定中です。組み込みが済みしだい、ここに表示されます。",
     "音乐": "音楽",
     "日本語 · Qwen3": "日本語 · Qwen3",
     "한국어 · Qwen3": "韓国語 · Qwen3",
