@@ -1,0 +1,1792 @@
+"""声坊 · 本地语音与音效工作台
+
+运行：python app.py   然后打开 http://127.0.0.1:7860
+
+引擎（全部免费、本地运行）：
+- Kokoro v1.0（ONNX）  日语 / 英语，内置，CPU 即可
+- AivisSpeech          日语，更自然；需要另外打开 AivisSpeech 应用（本程序通过它的本地接口调用）
+- Qwen3-TTS            日语 / 英语，需要 NVIDIA 显卡；先运行 setup_qwen 安装
+- Irodori-TTS          日语（带笑声、叹气等表现），需要 NVIDIA 显卡；先运行 setup_irodori 安装
+"""
+import atexit
+import base64
+import io
+import json
+import math
+import os
+import random
+import re
+import socket
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+import zipfile
+from pathlib import Path
+
+import numpy as np
+import soundfile as sf
+import uvicorn
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
+from pydantic import BaseModel, Field
+
+ROOT = Path(__file__).resolve().parent
+MODEL = ROOT / "models" / "kokoro-v1.0.onnx"
+VOICES = ROOT / "models" / "voices-v1.0.bin"
+OUT = ROOT / "outputs"
+HISTORY = OUT / "history.json"
+DICT = ROOT / "dict.json"
+MIXES = ROOT / "voices_custom.json"
+CLONES = ROOT / "voices_cloned.json"
+CHARACTERS = ROOT / "characters.json"
+PRESETS = ROOT / "presets.json"
+REFS = ROOT / "refs"
+MAX_REF_SECONDS = 30        # 官方说合计约 30 秒就能拿到大部分相似度收益
+KANA = re.compile(r"^[ぁ-ゖァ-ヺー]+$")
+MAX_CHARS = 5000
+
+AIVIS_URL = os.environ.get("AIVIS_URL", "http://127.0.0.1:10101")
+AIVIS_LANG = "ja-aivis"
+
+IRODORI = ROOT / "irodori"
+COSY = ROOT / "cosyvoice"
+MOCK = set(filter(None, os.environ.get("SHENGFANG_MOCK", "").split(",")))  # 仅测试用：SHENGFANG_MOCK=qwen,irodori
+
+
+def venv_python(venv: Path):
+    return next((p for p in (venv / "Scripts" / "python.exe", venv / "bin" / "python") if p.exists()), None)
+
+
+# 后台引擎进程。每个引擎有自己的 Python 环境，模型常驻内存。
+WORKERS = {
+    "qwen": {
+        "title": "Qwen3-TTS", "python": venv_python(ROOT / ".venv-qwen"), "port": 7862, "setup": "setup_qwen",
+        "cmd": [str(ROOT / "tts_worker.py"), "--engine", "qwen"], "files": [],
+    },
+    "cosyvoice": {
+        "title": "CosyVoice 3", "python": venv_python(COSY / ".venv"), "port": 7865,
+        "setup": "setup_cosyvoice",
+        "cmd": [str(ROOT / "tts_worker.py"), "--engine", "cosyvoice", "--repo", str(COSY)],
+        "files": [COSY / "pretrained_models" / "Fun-CosyVoice3-0.5B" / "cosyvoice3.yaml"],
+    },
+    "chatterbox": {
+        "title": "Chatterbox", "python": venv_python(ROOT / ".venv-chatterbox"), "port": 7864,
+        "setup": "setup_chatterbox",
+        "cmd": [str(ROOT / "tts_worker.py"), "--engine", "chatterbox"], "files": [],
+    },
+    "irodori": {
+        "title": "Irodori-TTS", "python": venv_python(IRODORI / ".venv"), "port": 7863, "setup": "setup_irodori",
+        "cmd": [str(ROOT / "tts_worker.py"), "--engine", "irodori", "--repo", str(IRODORI)], "files": [],
+    },
+}
+
+for _n in MOCK & {"qwen", "irodori", "chatterbox", "cosyvoice"}:
+    WORKERS[_n]["python"] = Path(sys.executable)
+    WORKERS[_n]["cmd"].append("--mock")
+_procs = {}
+
+QWEN_SPEAKERS = [  # 官方 README 列出的 9 个预设音色：(名字, 母语, 说明, 性别)
+    ("Ono_Anna", "ja", "日语女声 · 轻快", "f"), ("Ryan", "en", "英语男声 · 有节奏感", "m"), ("Aiden", "en", "美式英语男声 · 阳光", "m"),
+    ("Vivian", "zh", "中文女声 · 明亮", "f"), ("Serena", "zh", "中文女声 · 温柔", "f"), ("Uncle_Fu", "zh", "中文男声 · 低沉", "m"),
+    ("Dylan", "zh", "北京话男声", "m"), ("Eric", "zh", "四川话男声", "m"), ("Sohee", "ko", "韩语女声 · 温暖", "f"),
+]
+# 预置的“声音描述”，给 Qwen3-TTS（声音设计）和 Irodori-TTS（caption）共用：(键, 性别, 界面名, 日语描述, 英语描述)
+VOICE_PRESETS = [
+    ("f_calm30", "f", "30 多岁女性 · 沉稳", "30代の落ち着いた女性。やわらかく自然な声で、友達と話すようなくだけた口調。",
+     "A calm woman in her thirties with a soft, natural voice, speaking casually as if chatting with a friend."),
+    ("f_bright20", "f", "20 多岁女性 · 明快", "20代の明るく元気な女性。テンポよく、楽しそうに話す。",
+     "A bright, energetic woman in her twenties who speaks at a lively pace and sounds like she is enjoying herself."),
+    ("f_cool", "f", "成熟女性 · 低沉冷静", "低めの声の大人の女性。クールで淡々としているが、冷たくはない。",
+     "A grown woman with a lower-pitched voice, cool and matter-of-fact without sounding cold."),
+    ("f_gentle50", "f", "50 多岁女性 · 温和", "50代の穏やかで優しい女性。ゆっくりと、相手を安心させるように話す。",
+     "A gentle woman in her fifties who speaks slowly and reassuringly."),
+    ("f_sleepy", "f", "年轻女性 · 慵懒", "20代後半の女性。少し眠そうで気だるげ、力の抜けた話し方。",
+     "A woman in her late twenties who sounds a little sleepy and laid-back, speaking with no effort at all."),
+    ("f_news", "f", "女性 · 清晰播报", "はきはきとした聞き取りやすい女性。丁寧で落ち着いた説明口調。",
+     "A woman with crisp, easy-to-follow delivery, explaining things politely and calmly."),
+    ("m_calm30", "m", "30 多岁男性 · 沉稳", "30代の落ち着いた男性。自然体で、友達と話すようなくだけた口調。",
+     "A relaxed man in his thirties, speaking naturally and casually as if chatting with a friend."),
+    ("m_bright20", "m", "20 多岁男性 · 爽朗", "20代の明るく爽やかな男性。少し早口で、親しみやすい話し方。",
+     "A cheerful, fresh-sounding man in his twenties who talks a little fast and is easy to like."),
+    ("m_deep40", "m", "40 多岁男性 · 低沉", "40代の低く渋い声の男性。ゆったりと余裕のある話し方。",
+     "A man in his forties with a deep, mellow voice and an unhurried, confident way of speaking."),
+    ("m_gentle60", "m", "60 多岁男性 · 温和", "60代の穏やかな男性。優しく、少しかすれた声でゆっくり話す。",
+     "A gentle man in his sixties with a kind, slightly husky voice who speaks slowly."),
+    ("m_blunt", "m", "男性 · 粗声直率", "ぶっきらぼうで少し荒っぽい男性。短く言い切るが、根は優しい。",
+     "A blunt, slightly rough-spoken man who keeps it short but is kind underneath."),
+    ("m_news", "m", "男性 · 清晰播报", "はきはきとした聞き取りやすい男性。丁寧で落ち着いた説明口調。",
+     "A man with crisp, easy-to-follow delivery, explaining things politely and calmly."),
+]
+PRESET_BY_KEY = {v[0]: v for v in VOICE_PRESETS}
+
+# Kokoro 的预置混合音色：两个内置音色按比例混合。(语言, 性别, 音色 A, 音色 B, B 的比例)
+DEFAULT_MIXES = [
+    ("ja", "m", "jm_kumo", "am_michael", 0.4), ("ja", "m", "jm_kumo", "am_fenrir", 0.4), ("ja", "m", "jm_kumo", "bm_george", 0.4),
+    ("ja", "m", "jm_kumo", "am_onyx", 0.5), ("ja", "m", "jm_kumo", "am_puck", 0.4),
+    ("ja", "f", "jf_alpha", "af_heart", 0.4), ("ja", "f", "jf_tebukuro", "af_bella", 0.4),
+    ("ja", "f", "jf_gongitsune", "bf_emma", 0.4), ("ja", "f", "jf_nezumi", "af_nicole", 0.4),
+]
+
+# 语言标签 -> (引擎, 传给引擎的语言)
+ENGINE_LANGS = {"en-chatterbox": ("chatterbox", "en"),
+                "zh-cosyvoice": ("cosyvoice", "zh"),
+                "ja-qwen": ("qwen", "ja"), "en-qwen": ("qwen", "en"),
+                "zh-qwen": ("qwen", "zh"), "ko-qwen": ("qwen", "ko"),
+                "fr-qwen": ("qwen", "fr"), "es-qwen": ("qwen", "es"),
+                "it-qwen": ("qwen", "it"), "ja-irodori": ("irodori", "ja")}
+
+# Kokoro 的语言代码 -> (界面显示名, 音色前缀)
+LANGS = {
+    "ja": ("日本語 · Kokoro（快速预览）", ("jf_", "jm_")),
+    "en-us": ("English US · Kokoro（快速预览）", ("af_", "am_")),
+    "en-gb": ("English UK · Kokoro（快速预览）", ("bf_", "bm_")),
+}
+
+app = FastAPI(title="声坊")
+_lock = threading.Lock()
+_kokoro = None
+_ja_g2p = None
+
+
+# ---------- 通用 ----------
+
+def http_json(url: str, data=None, timeout: float = 5, method=None):
+    body = None if data is None else json.dumps(data).encode("utf-8")
+    if body is None and method == "POST":
+        body = b""
+    req = urllib.request.Request(url, data=body, method=method or ("POST" if body is not None else "GET"),
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+def load_history() -> list:
+    if HISTORY.exists():
+        try:
+            return json.loads(HISTORY.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            return []
+    return []
+
+
+def add_history(items: list) -> None:
+    OUT.mkdir(exist_ok=True)
+    with _lock:
+        HISTORY.write_text(json.dumps(items + load_history(), ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def split_sentences(text: str, limit: int = 300) -> list:
+    """按句子切开，再合并成不超过 limit 字的小段。"""
+    parts = [p.strip() for p in re.split(r"(?<=[。！？!?\n])", text) if p.strip()]
+    chunks, cur = [], ""
+    for p in parts:
+        if cur and len(cur) + len(p) > limit:
+            chunks.append(cur)
+            cur = ""
+        cur += p
+    if cur:
+        chunks.append(cur)
+    return chunks
+
+
+# ---------- Kokoro ----------
+
+def kokoro():
+    global _kokoro
+    if _kokoro is None:
+        if not MODEL.exists() or not VOICES.exists():
+            raise HTTPException(500, "找不到模型文件，请确认 models 文件夹里有 kokoro-v1.0.onnx 和 voices-v1.0.bin")
+        from kokoro_onnx import Kokoro
+        _kokoro = Kokoro(str(MODEL), str(VOICES))
+    return _kokoro
+
+
+def mix_id(a: str, b: str, ratio: float) -> str:
+    return f"mix:{a}:{b}:{ratio:.2f}"
+
+
+def parse_mix(voice: str):
+    """'mix:jm_kumo:am_michael:0.40' -> (a, b, ratio)；格式不对或音色不存在时返回 None。"""
+    parts = voice.split(":")
+    if len(parts) != 4 or parts[0] != "mix":
+        return None
+    names = kokoro().get_voices()
+    try:
+        ratio = float(parts[3])
+    except ValueError:
+        return None
+    if parts[1] not in names or parts[2] not in names or not 0 <= ratio <= 1:
+        return None
+    return parts[1], parts[2], ratio
+
+
+def kokoro_voice(voice: str):
+    """内置音色直接用名字；混合音色返回两个音色向量的加权平均。"""
+    m = parse_mix(voice)
+    if m is None:
+        return voice
+    a, b, ratio = m
+    k = kokoro()
+    return (k.get_voice_style(a) * (1 - ratio) + k.get_voice_style(b) * ratio).astype(np.float32)
+
+
+def load_clones() -> list:
+    """克隆音色：[{"id","name","engine","file","ref_text"}, ...]"""
+    if CLONES.exists():
+        try:
+            return json.loads(CLONES.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            return []
+    return []
+
+
+def save_clones(items: list) -> None:
+    CLONES.write_text(json.dumps(items, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def clone_files(c: dict) -> list:
+    """兼容早期只存了单个 file 的词条。"""
+    return list(c.get("files") or ([c["file"]] if c.get("file") else []))
+
+
+def find_clone(voice: str):
+    """'ref:<id>' -> 词条，找不到或参考音频丢了返回 None。"""
+    if not voice.startswith("ref:"):
+        return None
+    cid = voice[4:]
+    for c in load_clones():
+        files = clone_files(c)
+        if c["id"] == cid and files and all((REFS / f).exists() for f in files):
+            return c
+    return None
+
+
+def load_mixes() -> list:
+    if MIXES.exists():
+        try:
+            return json.loads(MIXES.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            return []
+    return []
+
+
+def ja_g2p():
+    global _ja_g2p
+    if _ja_g2p is None:
+        from misaki import ja
+        _ja_g2p = ja.JAG2P()
+    return _ja_g2p
+
+
+def load_dict() -> list:
+    """读音词典：[{"word": "降り", "reading": "おり"}, ...]"""
+    if DICT.exists():
+        try:
+            return json.loads(DICT.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            return []
+    return []
+
+
+def apply_dict(text: str) -> str:
+    """把词典里的词替换成片假名读音（长词优先）。"""
+    import jaconv
+    for e in sorted(load_dict(), key=lambda e: -len(e["word"])):
+        text = text.replace(e["word"], jaconv.hira2kata(e["reading"]))
+    return text
+
+
+def ja_reading(text: str) -> str:
+    """整段文本的平假名读音，和 Kokoro 合成时用的是同一个分词器。"""
+    import jaconv
+    g = ja_g2p()
+    return "".join(jaconv.kata2hira(w.feature.kana or w.surface) for w in g.tagger(g._normalize_text(apply_dict(text))))
+
+
+def ja_phonemes(text: str) -> str:
+    g = ja_g2p()
+    out = []
+    for p in split_sentences(apply_dict(text), limit=1):
+        r = g(p)
+        out.append(r if isinstance(r, str) else r[0])
+    return " ".join(out)
+
+
+# ---------- AivisSpeech ----------
+
+def aivis_speakers():
+    """AivisSpeech 没开时返回 None。"""
+    try:
+        return http_json(f"{AIVIS_URL}/speakers", timeout=1.5)
+    except Exception:
+        return None
+
+
+def aivis_synthesize(text: str, style_id: int, speed: float, emotion: float, tempo: float):
+    """按句分段调用 AivisSpeech（官方建议每次 500 字以内），再把各段拼起来。"""
+    pieces, sr = [], None
+    for chunk in split_sentences(text):
+        q = urllib.parse.urlencode({"text": chunk, "speaker": style_id})
+        query = http_json(f"{AIVIS_URL}/audio_query?{q}", method="POST", timeout=60)
+        query["speedScale"] = speed
+        query["intonationScale"] = emotion          # AivisSpeech 中表示“感情表现的强度”
+        query["tempoDynamicsScale"] = tempo         # 语速的缓急变化，越大越有“活人感”
+        req = urllib.request.Request(f"{AIVIS_URL}/synthesis?speaker={style_id}", data=json.dumps(query).encode("utf-8"),
+                                     headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(req, timeout=300) as r:
+            audio, sr = sf.read(io.BytesIO(r.read()), dtype="float32")
+        if audio.ndim > 1:
+            audio = audio.mean(axis=1)
+        pieces.append(audio)
+        pieces.append(np.zeros(int(sr * 0.12), dtype="float32"))
+    return np.concatenate(pieces[:-1]), sr
+
+
+# ---------- 忙碌状态 ----------
+# 关窗就等于退出，正在跑的生成和十几 G 的模型下载会一起没掉。
+# 所以得有个地方说清楚"现在有没有正在干的事"，好在关窗前拦一下。
+
+_busy = {"n": 0, "what": ""}
+_ready_seen: dict = {}      # 哪个引擎已经加载完过，给 /api/busy 做快速判断
+_busy_lock = threading.Lock()
+
+
+class busy:
+    def __init__(self, what: str):
+        self.what = what
+
+    def __enter__(self):
+        with _busy_lock:
+            _busy["n"] += 1
+            _busy["what"] = self.what
+        return self
+
+    def __exit__(self, *exc):
+        with _busy_lock:
+            _busy["n"] = max(0, _busy["n"] - 1)
+            if _busy["n"] == 0:
+                _busy["what"] = ""
+        return False
+
+
+@app.get("/api/busy")
+def busy_state():
+    """给窗口的关闭确认用。加载中的引擎也算忙——那通常意味着正在下模型。"""
+    with _busy_lock:
+        n, what = _busy["n"], _busy["what"]
+    if not n:
+        # 这里不能去探引擎的 HTTP 状态：四个引擎各自超时能叠到十秒，
+        # 关窗那一下等不起（之前就是这么超时的，确认框压根没弹出来）。
+        for name, proc in list(_procs.items()):
+            if proc.poll() is None and not _ready_seen.get(name):
+                return {"busy": True,
+                        "what": f"{WORKERS[name]['title']} 正在加载（首次会下载模型）"}
+    return {"busy": bool(n), "what": what}
+
+
+# ---------- 后台引擎进程 ----------
+
+# Windows 上 python.exe / cmd.exe 都是控制台程序，不加这个标志，
+# 每启动一个引擎、每装一次依赖都会弹一个黑窗口出来。
+NO_WINDOW = 0x08000000 if os.name == "nt" else 0
+
+
+def worker_url(name: str) -> str:
+    return f"http://127.0.0.1:{WORKERS[name]['port']}"
+
+
+def last_error(name: str, keep: int = 3) -> str:
+    """从引擎日志末尾挑出最像错误的几行。
+    「详情见日志」是最没用的报错——人得自己去翻，我也得多跑一趟。"""
+    path = OUT / f"{name}_worker.log"
+    try:
+        lines = [l.strip() for l in path.read_text(encoding="utf-8", errors="replace").splitlines() if l.strip()]
+    except OSError:
+        return f"看不到 outputs/{name}_worker.log"
+    if not lines:
+        return f"outputs/{name}_worker.log 是空的"
+    for i in range(len(lines) - 1, -1, -1):          # 最后一个异常行往往最说明问题
+        if any(k in lines[i] for k in ("Error", "error:", "Exception", "Traceback", "错误")):
+            return " / ".join(lines[i:i + keep])[:300]
+    return " / ".join(lines[-keep:])[:300]
+
+
+def worker_status(name: str) -> dict:
+    w = WORKERS[name]
+    installed = w["python"] is not None and all(f.exists() for f in w["files"])
+    st = {"installed": installed, "running": False, "ready": False, "error": None, "device": None,
+          "title": w["title"], "load_seconds": None}
+    if not installed:
+        st["error"] = f"{w['title']} 还没安装，请先运行 {w['setup']}。"
+        return st
+    proc = _procs.get(name)
+    # 端口上有人应答就算在跑，不管是不是本程序启动的。
+    # 否则重启一次应用，之前的引擎就成了连不上的孤儿。
+    adopted = False
+    if proc is None or proc.poll() is not None:
+        try:
+            http_json(worker_url(name), timeout=2)
+            adopted = True
+        except Exception:
+            adopted = False
+    if adopted or (proc is not None and proc.poll() is None):
+        st["running"] = True
+        st["adopted"] = adopted
+        try:
+            r = http_json(worker_url(name), timeout=2)
+            st.update(ready=r["ready"], error=r["error"], device=r["device"], load_seconds=r.get("load_seconds"))
+            # 水印状态：Chatterbox 会报上来。不是"可用"就要让人看见——
+            # 文档里承诺了输出带 PerTh 水印，名不副实比没有更糟。
+            if r.get("watermark") and r["watermark"] != "可用":
+                st["warning"] = "PerTh 水印没有生效：" + r["watermark"]
+            if st["ready"]:
+                _ready_seen[name] = True
+        except Exception:
+            pass  # 进程刚启动，端口还没开
+    elif proc is not None and not adopted:
+        st["error"] = f"{w['title']} 进程意外退出：{last_error(name)}"
+    return st
+
+
+_online = {"checked": 0.0, "ok": True}
+
+
+def looks_online() -> bool:
+    """断网时 HuggingFace 的库会一遍遍重试，引擎要卡很久才肯用本地缓存。
+    开引擎前快速探一下，离线就直接告诉它们走本地。结果缓存 5 分钟。"""
+    if time.time() - _online["checked"] < 300:
+        return _online["ok"]
+    # 用 HTTPS 请求而不是裸 TCP：走公司代理的机器裸连会失败，
+    # 那样会被误判成离线，反而把本来能下的模型锁死。
+    ok = False
+    try:
+        urllib.request.urlopen("https://huggingface.co/api/whoami-v2", timeout=2.5)
+        ok = True
+    except urllib.error.HTTPError:
+        ok = True                      # 401/403 也说明网是通的
+    except Exception:
+        ok = False
+    _online.update(checked=time.time(), ok=ok)
+    return ok
+
+
+def worker_start(name: str) -> None:
+    """启动一个引擎。显存有限，所以同一时间只保留一个后台引擎，其他的先停掉。"""
+    for other, proc in list(_procs.items()):
+        if other != name:
+            if proc.poll() is None:
+                proc.terminate()
+            del _procs[other]  # 主动关掉的不算“意外退出”
+    proc = _procs.get(name)
+    if proc is not None and proc.poll() is None:
+        return
+    w = WORKERS[name]
+    OUT.mkdir(exist_ok=True)
+    log = open(OUT / f"{name}_worker.log", "a", encoding="utf-8")  # 追加，方便回看历史
+    argv = [str(w["python"])] + list(w["cmd"])
+    if w.get("std_args", True):
+        argv += ["--out-dir", str(OUT), "--port", str(w["port"])]
+    env = dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
+    if not looks_online():
+        env.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", HF_DATASETS_OFFLINE="1")
+        print(f"检测到离线，{name} 将只用本地已下载的模型", flush=True)
+    proc = subprocess.Popen(argv, cwd=w.get("cwd"), stdout=log, stderr=subprocess.STDOUT,
+                            stdin=subprocess.DEVNULL, env=env, creationflags=NO_WINDOW)
+    _procs[name] = proc
+    # 记下 pid：如果程序被强杀（任务管理器、断电、调试时 kill），atexit 不会跑，
+    # 这个 worker 就成了孤儿，继续占着三五 GB 显存，下次启动直接 CUDA OOM。
+    # 下次启动靠这个文件把它收掉。
+    try:
+        (OUT / f"{name}.pid").write_text(str(proc.pid), encoding="utf-8")
+    except OSError:
+        pass
+
+
+@atexit.register
+def _stop_workers():
+    for name, proc in _procs.items():
+        if proc.poll() is None:
+            proc.terminate()
+        try:
+            (OUT / f"{name}.pid").unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def reap_stale_workers() -> list:
+    """收掉上次没能正常退出时留下的 worker。
+
+    只认 pid 文件里记下的进程，而且动手前核对进程名确实是 python——
+    按端口盲杀太危险，7863 也可能被完全无关的程序占着，
+    而 pid 是会被系统回收再分配给别人的。
+    """
+    reaped = []
+    for name in WORKERS:
+        f = OUT / f"{name}.pid"
+        if not f.exists():
+            continue
+        try:
+            pid = int(f.read_text(encoding="utf-8").strip())
+        except (OSError, ValueError):
+            f.unlink(missing_ok=True)
+            continue
+        alive_python = False
+        if os.name == "nt":
+            try:
+                r = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH", "/FO", "CSV"],
+                                   capture_output=True, text=True, timeout=10,
+                                   creationflags=NO_WINDOW)
+                alive_python = "python" in (r.stdout or "").lower()
+            except (OSError, subprocess.SubprocessError):
+                alive_python = False
+        else:
+            try:
+                os.kill(pid, 0)
+                alive_python = True
+            except OSError:
+                alive_python = False
+        if alive_python:
+            try:
+                if os.name == "nt":
+                    subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True,
+                                   timeout=10, creationflags=NO_WINDOW)
+                else:
+                    os.kill(pid, 15)
+                reaped.append(f"{name}(pid {pid})")
+            except (OSError, subprocess.SubprocessError):
+                pass
+        f.unlink(missing_ok=True)
+    return reaped
+
+
+# ---------- 接口 ----------
+
+class TTSRequest(BaseModel):
+    text: str
+    lang: str = "ja"
+    voice: str = "jf_alpha"
+    speed: float = Field(1.0, ge=0.5, le=2.0)
+    emotion: float = Field(1.0, ge=0.0, le=2.0)   # 仅 AivisSpeech
+    tempo: float = Field(1.0, ge=0.0, le=2.0)     # 仅 AivisSpeech
+    cfg_speaker: float = Field(5.0, ge=1.0, le=10.0)   # 仅 Irodori：越大越贴近参考录音
+    cfg_caption: float = Field(3.0, ge=1.0, le=10.0)   # 仅 Irodori：越大越照着文字描述演
+    pitch: float = Field(0.0, ge=-12.0, le=12.0)       # 音高微调（半音）
+    no_history: bool = False                           # 剧本模式逐行生成时不写历史
+    seed: int | None = None                            # 固定它，说话人就固定
+    character: str = ""                                # 角色 id：用它就等于套用整套声线设置
+    instruct: str = ""                            # Qwen3-TTS 的语气指示/声音描述，Irodori-TTS 的声音描述
+
+
+class SFXRequest(BaseModel):
+    prompt: str
+    seconds: float = Field(3.0, ge=1.0, le=5.0)
+    n: int = Field(1, ge=1, le=4)
+
+
+class TextRequest(BaseModel):
+    text: str
+
+
+class DictEntry(BaseModel):
+    word: str
+    reading: str
+
+
+@app.get("/", response_class=HTMLResponse)
+def index():
+    return (ROOT / "index.html").read_text(encoding="utf-8")
+
+
+@app.get("/api/presets")
+def presets():
+    """音效和音乐的预置提示词库。想加自己的词条，直接改 presets.json。"""
+    try:
+        return json.loads(PRESETS.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {"sfx": [], "music": []}
+
+
+@app.get("/api/voices")
+def voices():
+    result = []
+    speakers = aivis_speakers()
+    if speakers:
+        vs = [{"id": str(st["id"]), "name": sp["name"], "gender": st["name"]} for sp in speakers for st in sp.get("styles", [])]
+        result.append({"code": AIVIS_LANG, "label": "日本語 · AivisSpeech", "engine": "aivis", "voices": vs})
+    if worker_status("irodori")["installed"]:
+        vs = [{"id": "ref:" + c["id"], "name": c["name"], "gender": "我克隆的音色", "sex": None, "cloned": True}
+              for c in load_clones() if c["engine"] == "irodori"]
+        vs += [{"id": "custom", "name": "自己描述声音", "gender": "只用下面的描述", "sex": None}]
+        vs += [{"id": "cap:" + k, "name": zh, "gender": "预置描述", "sex": sex} for k, sex, zh, _, _ in VOICE_PRESETS]
+        result.append({"code": "ja-irodori", "label": "日本語 · Irodori", "engine": "irodori", "voices": vs,
+                       "instruct": "声音描述 / 补充（用日语写；选了预置音色时可留空）", "placeholder": "例：落ち着いた、近い距離感の女性話者。親しい相手にくだけた雰囲気で話している。"})
+    if worker_status("qwen")["installed"]:
+        design = [{"id": "ref:" + c["id"], "name": c["name"], "gender": "我克隆的音色", "sex": None, "cloned": True}
+                  for c in load_clones() if c["engine"] == "qwen"]
+        design += [{"id": "design", "name": "自己描述声音", "gender": "只用下面的描述", "sex": None}]
+        design += [{"id": "design:" + k, "name": zh, "gender": "预置描述", "sex": sex} for k, sex, zh, _, _ in VOICE_PRESETS]
+        cv = worker_status("cosyvoice")
+        if cv["installed"]:
+            cv_voices = [{"id": "ref:" + c["id"], "name": c["name"], "gender": "我克隆的音色",
+                          "sex": None, "cloned": True}
+                         for c in load_clones() if c["engine"] == "cosyvoice"]
+            # CosyVoice 是零样本模型，本身没有内置音色，但仓库自带一段中文参考
+            # 音频，已经接成默认音色，所以装好就能直接生成。
+            # （之前这里写"还没有音色，先克隆一个"，是接上默认参考之前的旧话。）
+            cv_voices.append({"id": "default", "name": "自带示例音色",
+                              "gender": "中文女声 · 装好就能用", "sex": "f"})
+            result.append({"code": "zh-cosyvoice", "label": "中文 · CosyVoice 3",
+                           "engine": "cosyvoice", "voices": cv_voices,
+                           "instruct": "语气指示（可留空）", "placeholder": "例：用四川话，语速稍快"})
+        cb = worker_status("chatterbox")
+        if cb["installed"]:
+            cb_voices = [{"id": "ref:" + c["id"], "name": c["name"], "gender": "我克隆的音色",
+                          "sex": None, "cloned": True}
+                         for c in load_clones() if c["engine"] == "chatterbox"]
+            cb_voices.append({"id": "default", "name": "默认音色", "gender": "内置", "sex": None})
+            result.append({"code": "en-chatterbox", "label": "English · Chatterbox",
+                           "engine": "chatterbox", "voices": cb_voices,
+                           "instruct": "", "placeholder": ""})
+        for code, label, native in (("ja-qwen", "日本語 · Qwen3", "ja"), ("en-qwen", "English · Qwen3", "en"),
+                                    ("zh-qwen", "中文 · Qwen3", "zh"), ("ko-qwen", "한국어 · Qwen3", "ko"),
+                                    ("fr-qwen", "Français · Qwen3", "fr"), ("es-qwen", "Español · Qwen3", "es"),
+                                    ("it-qwen", "Italiano · Qwen3", "it")):
+            order = sorted(QWEN_SPEAKERS, key=lambda s: s[1] != native)
+            result.append({"code": code, "label": label, "engine": "qwen",
+                           "voices": design + [{"id": n, "name": n.replace("_", " "), "gender": d, "sex": sex} for n, _, d, sex in order],
+                           "instruct": "语气指示 / 声音描述（选“自己描述声音”时必填，其他情况可留空）",
+                           "placeholder": "例：30代の落ち着いた女性。友達と話すような、自然でくだけた話し方。 / A relaxed man in his thirties, chatting casually with a friend."})
+    # Kokoro 只是快速预览。它没装好不该拖垮整个音色列表——
+    # 主力引擎（Irodori / Qwen3）装了就该能用。
+    try:
+        names = sorted(kokoro().get_voices())
+    except Exception as e:
+        print(f"Kokoro 不可用，跳过它的音色：{type(e).__name__}", flush=True)
+        names = []
+    for code, (label, prefixes) in (LANGS.items() if names else []):
+        vs = [{"id": n, "name": n.split("_", 1)[1].capitalize(), "gender": ("女声" if n[1] == "f" else "男声") + " · " + n, "sex": n[1]}
+              for n in names if n.startswith(prefixes)]
+        short = lambda n: n.split("_", 1)[1].capitalize()
+        for lang, sex, a, b, ratio in DEFAULT_MIXES:
+            if lang == code and a in names and b in names:
+                vs.append({"id": mix_id(a, b, ratio), "name": f"{short(a)} × {short(b)}", "sex": sex,
+                           "gender": ("女声" if sex == "f" else "男声") + " · 预置混合"})
+        for m in load_mixes():
+            if m["lang"] == code and parse_mix(m["id"]):
+                vs.append({"id": m["id"], "name": m["name"], "sex": m["sex"], "custom": True,
+                           "gender": ("女声" if m["sex"] == "f" else "男声") + " · 我的混合"})
+        result.append({"code": code, "label": label, "engine": "kokoro", "voices": vs})
+    # 主力引擎排在前面：日语 Irodori、英语 Qwen3；Kokoro 只作快速预览
+    order = ["ja-irodori", "en-chatterbox", "zh-cosyvoice", "en-qwen", "zh-qwen", "ja-qwen", "ko-qwen", "fr-qwen",
+             "es-qwen", "it-qwen", AIVIS_LANG, "ja", "en-us", "en-gb"]
+    # 排序表漏了某个语言不该让整个接口 500——没列出来的排到最后就好
+    result.sort(key=lambda l: order.index(l["code"]) if l["code"] in order else len(order))
+    for l in result:
+        if l["engine"] == "aivis":
+            for v in l["voices"]:
+                v["sex"] = None
+    return {"langs": result, "aivis": speakers is not None, "kokoro_voices": names}
+
+
+@app.post("/api/tts")
+def tts(req: TTSRequest):
+    with busy("正在合成语音"):
+        return generate_one(req)
+
+
+# ---------- 角色（固定声线）----------
+# 描述型音色（cap:/design:）每次都会临时捏一个说话人出来，同一句话生成两遍
+# 就是两个人在说。关键是种子：种子固定，说话人就固定。
+# 所以每次生成都记下种子，听到满意的那条就存成角色，之后这个角色说什么都是同一个人。
+
+def load_characters() -> list:
+    try:
+        return json.loads(CHARACTERS.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+
+
+def save_characters(items: list) -> None:
+    CHARACTERS.write_text(json.dumps(items, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def find_character(cid: str):
+    return next((c for c in load_characters() if c["id"] == cid), None)
+
+
+class CharacterRequest(BaseModel):
+    name: str
+    lang: str
+    voice: str
+    seed: int
+    instruct: str = ""
+    speed: float = 1.0
+    cfg_speaker: float = 5.0
+    cfg_caption: float = 3.0
+    pitch: float = 0.0
+    id: str | None = None
+    note: str = ""
+
+
+@app.get("/api/characters")
+def list_characters():
+    return load_characters()
+
+
+@app.post("/api/characters")
+def put_character(req: CharacterRequest):
+    name = req.name.strip()
+    if not name:
+        raise HTTPException(400, "角色得有名字")
+    items = load_characters()
+    data = req.model_dump()
+    data["name"] = name
+    data["id"] = req.id or uuid.uuid4().hex[:10]
+    data["created"] = time.strftime("%Y-%m-%d %H:%M")
+    items = [c for c in items if c["id"] != data["id"]]
+    items.insert(0, data)
+    save_characters(items[:200])
+    return data
+
+
+@app.delete("/api/characters/{cid}")
+def drop_character(cid: str):
+    save_characters([c for c in load_characters() if c["id"] != cid])
+    return {"ok": True}
+
+
+def generate_one(req: TTSRequest) -> dict:
+    text = req.text.strip()
+    if not text:
+        raise HTTPException(400, "文本不能为空")
+    if len(text) > MAX_CHARS:
+        raise HTTPException(400, f"文本太长，最多 {MAX_CHARS} 字")
+    started = time.time()
+
+    character = find_character(req.character) if req.character else None
+    if character:                      # 角色一旦指定，整套声线设置都听它的
+        req = req.model_copy(update={k: character[k] for k in
+                                     ("lang", "voice", "instruct", "speed",
+                                      "cfg_speaker", "cfg_caption", "pitch", "seed")
+                                     if k in character})
+    if req.lang in ENGINE_LANGS:
+        engine, lang = ENGINE_LANGS[req.lang]
+        voice, instruct = req.voice, req.instruct.strip()
+        clone = find_clone(voice)
+        prefix, _, key = voice.partition(":")
+        if not clone and prefix == "ref":
+            raise HTTPException(400, "这个克隆音色的参考音频找不到了，请重新上传")
+        st = worker_status(engine)
+        if not st["ready"]:
+            raise HTTPException(409, st["error"] or f"{st['title']} 还没加载好")
+        if clone:
+            paths = [str((REFS / f).resolve()) for f in clone_files(clone)]
+            # Irodori 用整组 ref_wavs；Qwen 的 ref_audio 只收单个，取第一段
+            payload_ref = {"ref_wavs": paths, "ref_wav": paths[0], "ref_text": clone.get("ref_text") or ""}
+            voice = "clone"
+        else:
+            payload_ref = {}
+        if prefix in ("design", "cap") and key:
+            if key not in PRESET_BY_KEY:
+                raise HTTPException(400, "没有这个预置音色")
+            desc = PRESET_BY_KEY[key][{"ja": 3, "zh": 2}.get(lang, 4)]   # 其余语言用英文描述
+            voice, instruct = ("design" if engine == "qwen" else "custom"), (desc + " " + instruct).strip()
+        # 没指定就现掷一个并记下来——这样任何一条生成结果事后都能被"固定"成角色
+        seed = req.seed if req.seed is not None else random.randrange(1, 2 ** 31)
+        payload = {"text": apply_dict(text) if lang == "ja" else text, "lang": lang, "voice": voice,
+                   "instruct": instruct, "speed": req.speed, "pitch": req.pitch, "seed": seed,
+                   "cfg_speaker": req.cfg_speaker, "cfg_caption": req.cfg_caption, **payload_ref}
+        try:
+            r = http_json(worker_url(engine), data=payload, timeout=7200)
+        except urllib.error.HTTPError as e:
+            raise HTTPException(502, json.loads(e.read().decode("utf-8")).get("error", "生成失败"))
+        item = {
+            "id": r["file"].rsplit("-", 1)[1][:-4], "kind": "tts", "file": r["file"], "text": text,
+            "seed": seed, "character": character["name"] if character else "",
+            "character_id": req.character, "instruct": instruct, "lang": req.lang,
+            "voice": req.voice, "speed": req.speed, "duration": r["seconds"],
+            "took": round(time.time() - started, 1), "created": time.strftime("%Y-%m-%d %H:%M"),
+        }
+        if not req.no_history:
+            add_history([item])
+        return item
+
+    if req.lang == AIVIS_LANG:
+        if not req.voice.lstrip("-").isdigit():
+            raise HTTPException(400, "音色和语言不匹配")
+        try:
+            with _lock:
+                audio, sr = aivis_synthesize(apply_dict(text), int(req.voice), req.speed, req.emotion, req.tempo)
+        except urllib.error.HTTPError as e:
+            raise HTTPException(502, f"AivisSpeech 返回错误（{e.code}）：{e.read().decode('utf-8', 'replace')[:200]}")
+        except (urllib.error.URLError, OSError):
+            raise HTTPException(502, "连不上 AivisSpeech，请确认 AivisSpeech 应用开着")
+        tag = "aivis"
+    else:
+        if req.lang not in LANGS:
+            raise HTTPException(400, "不支持的语言")
+        k = kokoro()
+        builtin = req.voice in k.get_voices() and req.voice.startswith(LANGS[req.lang][1])
+        if not builtin and parse_mix(req.voice) is None:
+            raise HTTPException(400, "音色和语言不匹配")
+        with _lock:
+            style = kokoro_voice(req.voice)
+            if req.lang == "ja":
+                audio, sr = k.create(ja_phonemes(text), voice=style, speed=req.speed, lang="ja", is_phonemes=True)
+            else:
+                audio, sr = k.create(text, voice=style, speed=req.speed, lang=req.lang)
+        tag = re.sub(r"[^A-Za-z0-9_.-]", "-", req.voice)  # 冒号不能出现在 Windows 文件名里
+        peak = float(np.abs(audio).max()) if len(audio) else 0.0
+        if peak > 0.98:
+            audio = audio / peak * 0.98  # 有些音色会超过满刻度，保存前压回去，避免破音
+    if len(audio) == 0:
+        raise HTTPException(500, "没有生成出音频，请换一段文本再试")
+
+    OUT.mkdir(exist_ok=True)
+    item_id = uuid.uuid4().hex[:10]
+    filename = f"{time.strftime('%Y%m%d-%H%M%S')}-{tag}-{item_id}.wav"
+    sf.write(str(OUT / filename), audio, sr)
+    item = {
+        "id": item_id, "kind": "tts", "file": filename, "text": text, "lang": req.lang, "voice": req.voice,
+        # Kokoro / AivisSpeech 本来就是固定音色，没有随机说话人这回事
+        "seed": None, "character": character["name"] if character else "",
+        "character_id": req.character, "instruct": req.instruct,
+        "speed": req.speed, "duration": round(len(audio) / sr, 1),
+        "took": round(time.time() - started, 1), "created": time.strftime("%Y-%m-%d %H:%M"),
+    }
+    if not req.no_history:
+        add_history([item])
+    return item
+
+
+class CombineRequest(BaseModel):
+    files: list[str]
+    gap: float = Field(0.4, ge=0.0, le=3.0)
+    title: str = "对白"
+
+
+@app.post("/api/combine")
+def combine(req: CombineRequest):
+    """把剧本里逐行生成的音频接成一整条，行间留停顿。"""
+    if not req.files:
+        raise HTTPException(400, "没有要合并的音频")
+    if len(req.files) > 500:
+        raise HTTPException(400, "一次最多合并 500 行")
+    pieces, sr = [], None
+    for name in req.files:
+        path = (OUT / name).resolve()
+        if path.parent != OUT.resolve() or path.suffix != ".wav" or not path.exists():
+            raise HTTPException(400, f"找不到音频 {name}")
+        audio, this_sr = sf.read(str(path), dtype="float32", always_2d=True)
+        audio = audio.mean(axis=1)
+        if sr is None:
+            sr = this_sr
+        elif this_sr != sr:
+            raise HTTPException(400, "这些音频的采样率不一致，没法接在一起（请用同一个引擎生成）")
+        pieces.append(audio)
+        pieces.append(np.zeros(int(sr * req.gap), dtype="float32"))
+    audio = np.concatenate(pieces[:-1])
+    item_id = uuid.uuid4().hex[:10]
+    filename = f"{time.strftime('%Y%m%d-%H%M%S')}-scene-{item_id}.wav"
+    sf.write(str(OUT / filename), audio, sr)
+    item = {"id": item_id, "kind": "scene", "file": filename, "text": req.title,
+            "lang": "scene", "voice": f"{len(req.files)} 行", "speed": 1.0,
+            "duration": round(len(audio) / sr, 1), "took": 0.0, "created": time.strftime("%Y-%m-%d %H:%M")}
+    add_history([item])
+    return item
+
+
+class ZipEntry(BaseModel):
+    file: str
+    name: str = ""
+
+
+class ZipRequest(BaseModel):
+    entries: list[ZipEntry]
+
+
+@app.post("/api/zip")
+def make_zip(req: ZipRequest):
+    """把剧本的每一行打包成一个 zip 下载。"""
+    if not req.entries:
+        raise HTTPException(400, "没有要打包的音频")
+    buf = io.BytesIO()
+    used = set()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for n, e in enumerate(req.entries, 1):
+            path = (OUT / e.file).resolve()
+            if path.parent != OUT.resolve() or path.suffix != ".wav" or not path.exists():
+                continue
+            safe = re.sub(r'[\\/:*?"<>|]', "-", (e.name or path.stem)).strip() or path.stem
+            arc = f"{n:03d}-{safe}.wav"
+            while arc in used:
+                arc = f"{n:03d}-{safe}-{uuid.uuid4().hex[:4]}.wav"
+            used.add(arc)
+            z.write(str(path), arcname=arc)
+    if not used:
+        raise HTTPException(400, "这些音频都找不到了")
+    return Response(buf.getvalue(), media_type="application/zip",
+                    headers={"Content-Disposition": 'attachment; filename="shengfang-script.zip"'})
+
+
+class MusicRequest(BaseModel):
+    prompt: str
+    lyrics: str = ""
+    seconds: float = Field(30.0, ge=10.0, le=300.0)
+    steps: int = Field(8, ge=1, le=30)
+    n: int = Field(1, ge=1, le=4)
+    lang: str = "ja"
+
+
+@app.post("/api/music")
+def music(req: MusicRequest):
+    # 音乐引擎（ACE-Step）已移除：它在 Windows 上硬锁 torch 2.7.1，
+    # 没法和别的引擎共用同一份 torch，光环境加模型就独占约 17 GB，
+    # 而且从头到尾没成功生成过一次。
+    raise HTTPException(501, "音乐生成已移除（占用过大且未能跑通）。语音不受影响。")
+
+
+# ---------- 引擎安装 ----------
+# setup_*.bat 原本是让人双击的，这里直接在后台跑它，日志回显到界面上，
+# 省得用户自己去文件夹里找脚本。脚本结尾有 pause，所以 stdin 必须给 DEVNULL，
+# 不然它会一直等一个永远不会来的回车。
+
+SETUP_NOTES = {
+    "cosyvoice": "CosyVoice 3，中文主力（阿里通义，Apache 2.0）。中文字错率 0.81%，带 18 种方言，"
+                 "语气指示里可以写「用四川话」「语速稍快」这类要求。\n"
+                 "它和其他引擎的区别：没有内置音色，声音完全由一段参考音频决定。"
+                 "本程序已经接好仓库自带的一段中文女声，所以装完就能直接生成；"
+                 "要做自己的角色，到克隆页上传 5–10 秒干净录音，存成角色之后"
+                 "同一个角色每次都是同一个声音。",
+    "chatterbox": "Chatterbox，英语主力（Resemble AI，MIT）。盲测里胜过 ElevenLabs，"
+                  "5–10 秒录音就能克隆。输出带听不见的 PerTh 水印，用来标明这是 AI 生成的。",
+    "qwen": "Qwen3-TTS（阿里，Apache 2.0）。负责韩语、法语、西班牙语、意大利语，"
+            "中日英也能兜底。有预设音色，也能用文字描述声音。每个模型约 4.2 GB。",
+    "irodori": "Irodori-TTS，日语主力，能做笑声叹气这类表情。下载量较大。",
+}
+_installs: dict = {}
+
+
+def install_state(name: str) -> dict:
+    cur = _installs.get(name)
+    if cur is None:
+        return {"installing": False, "returncode": None, "seconds": 0, "tail": ""}
+    code = cur["proc"].poll()
+    tail = ""
+    try:
+        lines = cur["path"].read_text(encoding="utf-8", errors="replace").splitlines()
+        tail = "\n".join(lines[-40:])
+    except OSError:
+        pass
+    return {"installing": code is None, "returncode": code,
+            "seconds": int(time.time() - cur["started"]), "tail": tail}
+
+
+def install_start(name: str) -> None:
+    if os.name != "nt":
+        raise HTTPException(400, "从界面安装目前只支持 Windows，其他系统请手动运行 setup 脚本。")
+    cur = _installs.get(name)
+    if cur is not None and cur["proc"].poll() is None:
+        return                                   # 已经在装了，别开第二个
+    script = ROOT / f"{WORKERS[name]['setup']}.bat"
+    if not script.exists():
+        raise HTTPException(404, f"找不到 {script.name}")
+    OUT.mkdir(exist_ok=True)
+    path = OUT / f"{name}_setup.log"
+    log = open(path, "w", encoding="utf-8", errors="replace")
+    proc = subprocess.Popen(["cmd", "/c", str(script)], cwd=str(ROOT),
+                            stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                            creationflags=NO_WINDOW,
+                            env=dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8",
+                                     PYTHONUNBUFFERED="1"))
+    _installs[name] = {"proc": proc, "path": path, "log": log, "started": time.time()}
+
+
+@app.get("/api/engine/{name}/status")
+def engine_status(name: str):
+    if name not in WORKERS:
+        raise HTTPException(404, "没有这个引擎")
+    return {**worker_status(name), "key": name, "setup": WORKERS[name]["setup"],
+            "note": SETUP_NOTES.get(name, ""), "install": install_state(name)}
+
+
+@app.get("/api/engines")
+def engines_all():
+    return [engine_status(n) for n in WORKERS]
+
+
+@app.post("/api/engine/{name}/install")
+def engine_install(name: str):
+    if name not in WORKERS:
+        raise HTTPException(404, "没有这个引擎")
+    if worker_status(name)["installed"]:
+        return engine_status(name)
+    install_start(name)
+    return engine_status(name)
+
+
+@app.post("/api/engine/{name}/start")
+def engine_start(name: str):
+    if name not in WORKERS:
+        raise HTTPException(404, "没有这个引擎")
+    st = worker_status(name)
+    if not st["installed"]:
+        raise HTTPException(400, st["error"])
+    worker_start(name)
+    return worker_status(name)
+
+
+@app.post("/api/sfx")
+def sfx(req: SFXRequest):
+    # 音效引擎（Sony Woosh）已移除：它的权重是 CC-BY-NC，产出不能用于商业项目，
+    # 而这个工具是要开源、也要能用在要卖的作品里的。
+    # 提示词库放在 presets.json 里（仓库里没有这个文件，它属于各人自己的
+    # 创作内容）。将来接一个许可宽松的模型，照 {"sfx": [...], "music": [...]}
+    # 的格式放一个进去，/api/presets 就能读到；没有这个文件也照常运行。
+    raise HTTPException(501, "音效生成已移除（原引擎的许可不允许商业使用）。"
+                             "音乐生成同样已移除；语音不受影响。")
+
+
+class CloneClip(BaseModel):
+    audio_b64: str
+    filename: str = "ref.wav"
+
+
+class CloneRequest(BaseModel):
+    name: str
+    engine: str
+    clips: list[CloneClip] = []
+    ref_text: str = ""
+
+
+@app.get("/api/clone")
+def clone_list():
+    return load_clones()
+
+
+@app.post("/api/clone")
+def clone_add(req: CloneRequest):
+    name = req.name.strip()
+    if not name:
+        raise HTTPException(400, "请给这个音色起个名字")
+    if req.engine not in ("irodori", "qwen"):
+        raise HTTPException(400, "这个引擎不支持克隆")
+    if not req.clips:
+        raise HTTPException(400, "请先选择录音文件")
+    if len(req.clips) > 12:
+        raise HTTPException(400, "一次最多 12 段录音")
+
+    item_id = uuid.uuid4().hex[:10]
+    REFS.mkdir(exist_ok=True)
+    files, total = [], 0.0
+    for n, clip in enumerate(req.clips, 1):
+        try:
+            raw = base64.b64decode(clip.audio_b64, validate=True)
+        except Exception:
+            raise HTTPException(400, f"第 {n} 个文件的数据有问题，请重新选择")
+        if len(raw) > 60 * 1024 * 1024:
+            raise HTTPException(400, f"第 {n} 个文件太大，请用 60 MB 以内的音频")
+        try:
+            audio, sr = sf.read(io.BytesIO(raw), dtype="float32", always_2d=True)
+        except Exception:
+            raise HTTPException(400, f"读不出第 {n} 个文件（{clip.filename}）。请改用 WAV、FLAC 或 OGG（MP3 可能不支持）")
+        audio = audio.mean(axis=1)                        # 转单声道
+        if len(audio) < sr * 1:
+            continue                                      # 不到 1 秒的跳过
+        room = MAX_REF_SECONDS - total
+        if room <= 0.5:
+            break                                         # 合计已经够长，后面的不要了
+        audio = audio[: int(sr * room)]
+        peak = float(np.abs(audio).max())
+        if peak < 1e-4:
+            continue                                      # 静音段跳过
+        audio = audio / peak * 0.95                       # 各段音量对齐
+        fname = f"{item_id}-{n}.wav"
+        sf.write(str(REFS / fname), audio, sr)
+        files.append(fname)
+        total += len(audio) / sr
+    if not files:
+        raise HTTPException(400, "这些文件里没有可用的录音（太短或者是静音）")
+    if total < 3:
+        for f in files:
+            (REFS / f).unlink(missing_ok=True)
+        raise HTTPException(400, "录音合计太短，建议合计 10 秒以上")
+
+    item = {"id": item_id, "name": name[:30], "engine": req.engine, "files": files,
+            "ref_text": req.ref_text.strip(), "seconds": round(total, 1),
+            "created": time.strftime("%Y-%m-%d %H:%M")}
+    with _lock:
+        save_clones(load_clones() + [item])
+    return item
+
+
+@app.delete("/api/clone")
+def clone_delete(id: str):
+    with _lock:
+        items = load_clones()
+        for c in items:
+            if c["id"] == id:
+                for f in clone_files(c):
+                    (REFS / f).unlink(missing_ok=True)
+        save_clones([c for c in items if c["id"] != id])
+    return {"ok": True}
+
+
+class MixRequest(BaseModel):
+    lang: str
+    name: str
+    a: str
+    b: str
+    ratio: float = Field(0.5, ge=0.0, le=1.0)
+
+
+@app.post("/api/mix")
+def mix_add(req: MixRequest):
+    name = req.name.strip()
+    names = kokoro().get_voices()
+    if req.lang not in LANGS or req.a not in names or req.b not in names:
+        raise HTTPException(400, "音色不存在")
+    if not name:
+        raise HTTPException(400, "请给这个混合音色起个名字")
+    item = {"id": mix_id(req.a, req.b, req.ratio), "name": name[:30], "lang": req.lang, "sex": req.a[1]}
+    with _lock:
+        items = [m for m in load_mixes() if not (m["id"] == item["id"] and m["lang"] == item["lang"])] + [item]
+        MIXES.write_text(json.dumps(items, ensure_ascii=False, indent=1), encoding="utf-8")
+    return item
+
+
+@app.delete("/api/mix")
+def mix_delete(id: str, lang: str):
+    with _lock:
+        items = [m for m in load_mixes() if not (m["id"] == id and m["lang"] == lang)]
+        MIXES.write_text(json.dumps(items, ensure_ascii=False, indent=1), encoding="utf-8")
+    return {"ok": True}
+
+
+@app.post("/api/reading")
+def reading(req: TextRequest):
+    if len(req.text) > MAX_CHARS:
+        raise HTTPException(400, f"文本太长，最多 {MAX_CHARS} 字")
+    with _lock:
+        return {"reading": ja_reading(req.text)}
+
+
+@app.get("/api/dict")
+def dict_list():
+    return load_dict()
+
+
+@app.post("/api/dict")
+def dict_add(entry: DictEntry):
+    word, rd = entry.word.strip(), entry.reading.strip()
+    if not word:
+        raise HTTPException(400, "请填写要纠正的词")
+    if not KANA.match(rd):
+        raise HTTPException(400, "读音只能用平假名或片假名")
+    with _lock:
+        items = [e for e in load_dict() if e["word"] != word] + [{"word": word, "reading": rd}]
+        DICT.write_text(json.dumps(items, ensure_ascii=False, indent=1), encoding="utf-8")
+    return items
+
+
+@app.delete("/api/dict")
+def dict_delete(word: str):
+    with _lock:
+        items = [e for e in load_dict() if e["word"] != word]
+        DICT.write_text(json.dumps(items, ensure_ascii=False, indent=1), encoding="utf-8")
+    return items
+
+
+@app.get("/api/history")
+def history():
+    return load_history()
+
+
+@app.delete("/api/history/{item_id}")
+def delete(item_id: str):
+    with _lock:
+        items = load_history()
+        for i in items:
+            if i["id"] == item_id:
+                (OUT / i["file"]).unlink(missing_ok=True)
+        HISTORY.write_text(json.dumps([i for i in items if i["id"] != item_id], ensure_ascii=False, indent=1), encoding="utf-8")
+    return {"ok": True}
+
+
+# ---------- 对轨：视频 + 时间轴 ----------
+# 做这块是为了「给视频配音」：把生成好的语音、音效、音乐摆到正确的时间点上，
+# 预览时跟画面同步，最后导出一条混好的音轨，有 ffmpeg 的话顺带封回视频里。
+
+VIDEO = ROOT / "video"
+_BADNAME = re.compile(r"[^0-9A-Za-z._\-\u4e00-\u9fff]")
+
+
+def safe_name(name: str) -> str:
+    stem = _BADNAME.sub("_", os.path.basename(name or "video.mp4")).strip("._") or "video.mp4"
+    return stem[-120:]
+
+
+def video_path(name: str):
+    path = (VIDEO / os.path.basename(name)).resolve()
+    if path.parent != VIDEO.resolve() or not path.exists():
+        raise HTTPException(404, "找不到这个视频")
+    return path
+
+
+@app.post("/api/video")
+async def upload_video(request: Request, name: str = "video.mp4"):
+    """把视频复制进工程里。边收边写，不整个读进内存——视频可能有好几个 G。"""
+    VIDEO.mkdir(exist_ok=True)
+    stem = safe_name(name)
+    dest = (VIDEO / stem).resolve()
+    # 净化之后仍然可能是 "." ".." 这种落不成文件的名字，
+    # 直接写会抛 IsADirectoryError/PermissionError 变成 500。
+    if dest.parent != VIDEO.resolve() or dest.is_dir() or not dest.name or dest.name in (".", ".."):
+        raise HTTPException(400, "这个文件名存不了，换一个")
+    size = 0
+    with open(dest, "wb") as f:
+        async for chunk in request.stream():
+            f.write(chunk)
+            size += len(chunk)
+    if size == 0:
+        dest.unlink(missing_ok=True)
+        raise HTTPException(400, "收到的是个空文件")
+    return {"name": dest.name, "bytes": size, "url": f"/api/video/{dest.name}"}
+
+
+@app.get("/api/video/{name}")
+def serve_video(name: str, request: Request):
+    """带 Range 支持。少了它，视频的进度条就拖不动。"""
+    path = video_path(name)
+    total = path.stat().st_size
+    mime = {".mp4": "video/mp4", ".webm": "video/webm", ".mov": "video/quicktime",
+            ".mkv": "video/x-matroska", ".m4v": "video/mp4"}.get(path.suffix.lower(), "video/mp4")
+    # Range 按 RFC 7233 处理。之前这里一律回 206，连 bytes=abc-def、
+    # bytes=5-1、bytes=99999999999- 都是，而且把 bytes=-1（最后 1 字节）
+    # 当成了前 2 字节，播放器拖进度条会拿到错的数据。
+    rng = request.headers.get("range")
+    start, end = 0, total - 1
+    status = 200
+    if rng and rng.startswith("bytes=") and "," not in rng:   # 多段 Range 不支持，按没有处理
+        spec = rng[6:].strip()
+        a, sep, b = spec.partition("-")
+        a, b = a.strip(), b.strip()
+        bad = not sep or not (a + b) or not (a + b).isdigit()
+        if not bad:
+            try:
+                if not a:                      # bytes=-N：最后 N 个字节
+                    n = int(b)
+                    if n <= 0:
+                        bad = True
+                    else:
+                        start, end = max(0, total - n), total - 1
+                else:
+                    start = int(a)
+                    end = int(b) if b else total - 1
+            except ValueError:
+                bad = True
+        if bad:
+            start, end = 0, total - 1          # 畸形：当作没带 Range，整体返回
+        elif start >= total or start > end:
+            # 要不到的范围：回 416，并告诉对方实际有多长
+            return Response(status_code=416, headers={
+                "Accept-Ranges": "bytes", "Content-Range": "bytes */%d" % total})
+        else:
+            end = min(end, total - 1)
+            status = 206
+
+    def body():
+        left = end - start + 1
+        with open(path, "rb") as f:
+            f.seek(start)
+            while left > 0:
+                chunk = f.read(min(1 << 20, left))
+                if not chunk:
+                    break
+                left -= len(chunk)
+                yield chunk
+
+    headers = {"Accept-Ranges": "bytes", "Content-Length": str(end - start + 1)}
+    if status == 206:
+        headers["Content-Range"] = f"bytes {start}-{end}/{total}"
+    return StreamingResponse(body(), status_code=status, media_type=mime, headers=headers)
+
+
+def resample_linear(a, src: int, dst: int):
+    """线性插值重采样。各引擎采样率不一样，混之前得对齐；
+    升采样到 48k 这个场景下线性插值够用，不值得为它拖进 scipy。"""
+    if src == dst:
+        return a
+    n = max(1, int(round(len(a) * dst / src)))
+    return np.interp(np.linspace(0, len(a) - 1, n), np.arange(len(a)), a).astype("float32")
+
+
+class Clip(BaseModel):
+    file: str
+    start: float = 0.0
+    gain: float = 1.0
+
+
+class TimelineRequest(BaseModel):
+    clips: list[Clip]
+    duration: float | None = None
+    video: str | None = None
+    title: str = "对轨"
+
+
+@app.post("/api/timeline/mix")
+def timeline_mix(req: TimelineRequest):
+    if not req.clips:
+        raise HTTPException(400, "时间轴上还没有素材")
+    if len(req.clips) > 500:
+        raise HTTPException(400, "一次最多混 500 段")
+    loaded, sr_max = [], 0
+    for c in req.clips:
+        path = (OUT / os.path.basename(c.file)).resolve()
+        if path.parent != OUT.resolve() or path.suffix != ".wav" or not path.exists():
+            raise HTTPException(400, f"找不到音频 {c.file}")
+        a, sr = sf.read(str(path), dtype="float32", always_2d=True)
+        loaded.append((c, a.mean(axis=1), sr))
+        sr_max = max(sr_max, sr)
+    total = req.duration or max(c.start + len(a) / sr for c, a, sr in loaded)
+    total = max(0.1, min(float(total), 3 * 3600))
+    out = np.zeros(int(total * sr_max) + 1, dtype="float32")
+    for c, a, sr in loaded:
+        a = resample_linear(a, sr, sr_max) * float(c.gain)
+        i = max(0, int(c.start * sr_max))
+        j = min(i + len(a), len(out))
+        if j > i:
+            out[i:j] += a[: j - i]
+    peak = float(np.abs(out).max())
+    if peak > 1.0:                      # 只在削顶时压一下，别动相对响度
+        out /= peak / 0.98
+    item_id = uuid.uuid4().hex[:10]
+    wav = f"{time.strftime('%Y%m%d-%H%M%S')}-stage-{item_id}.wav"
+    sf.write(str(OUT / wav), out, sr_max)
+    item = {"id": item_id, "kind": "stage", "file": wav, "text": req.title, "lang": "stage",
+            "voice": f"{len(req.clips)} 段", "speed": 1.0,
+            "duration": round(len(out) / sr_max, 1), "took": 0.0,
+            "created": time.strftime("%Y-%m-%d %H:%M")}
+    add_history([item])
+    video_out, note = None, None
+    if req.video:
+        video_out, note = mux_video(req.video, wav)
+    return {"item": item, "audio": wav, "video": video_out, "note": note}
+
+
+def mux_video(video_name: str, wav_name: str):
+    """把混好的音轨封回视频。没有 ffmpeg 就只给音频，不算失败。"""
+    ff = shutil.which("ffmpeg")
+    if not ff:
+        return None, "没找到 ffmpeg，所以只导出了音轨。装上 ffmpeg（并加进 PATH）之后就能直接导出带声音的视频。"
+    src = video_path(video_name)
+    out_name = f"{src.stem}-配音-{uuid.uuid4().hex[:6]}.mp4"
+    cmd = [ff, "-y", "-i", str(src), "-i", str(OUT / wav_name),
+           "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+           "-shortest", str(VIDEO / out_name)]
+    p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                       text=True, encoding="utf-8", errors="replace", timeout=3600)
+    if p.returncode != 0:
+        return None, "ffmpeg 封装失败：" + (p.stdout or "")[-400:]
+    return out_name, None
+
+
+@app.get("/api/ffmpeg")
+def has_ffmpeg():
+    return {"available": shutil.which("ffmpeg") is not None}
+
+
+# ---------- 工程存档 ----------
+# 关掉软件之后时间轴上的东西不该消失。一个工程就是一个 json：
+# 视频、片段、时长。另外有个 _autosave，每次改动都悄悄写一份，下次打开自动接上。
+
+PROJECTS = ROOT / "projects"
+AUTOSAVE = "_autosave"
+
+
+def project_file(name: str):
+    """工程名 -> 文件路径。自动存档走一条用户够不到的路径。
+
+    之前这里对自动存档也套用户那套净化，而 .strip("._") 会吃掉开头的
+    下划线，于是 "_autosave" 和用户建的 "autosave" 落到同一个文件，
+    自动存档把用户的工程静默覆盖掉。现在自动存档直接用字面量，
+    不经过净化；用户名字净化后若撞上它，加后缀让开。
+    """
+    if name == AUTOSAVE:
+        return PROJECTS / (AUTOSAVE + ".json")
+    stem = _BADNAME.sub("_", (name or "").strip())[:60].strip("._")
+    if not stem:
+        raise HTTPException(400, "工程名不能为空")
+    if stem == AUTOSAVE.lstrip("._"):      # 用户起名叫 autosave，别和自动存档混
+        stem += "-mine"
+    return PROJECTS / (stem + ".json")
+
+
+class ProjectRequest(BaseModel):
+    name: str
+    file: str | None = None      # 自动存档用：文件名固定，显示名仍然是用户起的那个
+    clips: list = []
+    video: str | None = None
+    duration: float | None = None
+
+
+@app.get("/api/projects")
+def list_projects():
+    PROJECTS.mkdir(exist_ok=True)
+    out = []
+    for f in sorted(PROJECTS.glob("*.json"), key=lambda f: f.stat().st_mtime, reverse=True):
+        try:
+            d = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        out.append({"name": d.get("name") or f.stem, "file": f.stem,
+                    "clips": len(d.get("clips") or []), "video": d.get("video"),
+                    "saved": d.get("saved"), "auto": f.stem == AUTOSAVE})  # 文件名现在确实是 _autosave
+    return out
+
+
+@app.get("/api/project/{name}")
+def load_project(name: str):
+    f = project_file(name)
+    if not f.exists():
+        if name == AUTOSAVE:      # 第一次打开还没有自动存档，这不是错误
+            return {"name": "", "clips": [], "video": None, "duration": None, "saved": None}
+        raise HTTPException(404, "没有这个工程")
+    try:
+        return json.loads(f.read_text(encoding="utf-8"))
+    except ValueError:
+        raise HTTPException(500, "工程文件坏了，读不出来")
+
+
+@app.post("/api/project")
+def save_project(req: ProjectRequest):
+    PROJECTS.mkdir(exist_ok=True)
+    f = project_file(req.file or req.name)
+    data = {"name": req.name, "clips": req.clips, "video": req.video,
+            "duration": req.duration, "saved": time.strftime("%Y-%m-%d %H:%M")}
+    tmp = f.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    os.replace(tmp, f)      # 原子写：存到一半断电也不会留下半个工程
+    return {"ok": True, "file": f.stem, "saved": data["saved"]}
+
+
+@app.delete("/api/project/{name}")
+def delete_project(name: str):
+    f = project_file(name)
+    if f.exists():
+        f.unlink()
+    return {"ok": True}
+
+
+@app.get("/i18n.js")
+def i18n_js():
+    """界面语言包。单独一个文件，不塞进 index.html——词典三十多 KB，
+    混在一起会让那个本来就不小的单文件更难读。"""
+    f = ROOT / "i18n.js"
+    if not f.exists():
+        raise HTTPException(404, "找不到 i18n.js")
+    return Response(f.read_text(encoding="utf-8"),
+                    media_type="application/javascript; charset=utf-8")
+
+
+@app.get("/audio/{filename}")
+def audio(filename: str, download: int = 0):
+    path = (OUT / filename).resolve()
+    if path.parent != OUT.resolve() or path.suffix != ".wav" or not path.exists():
+        raise HTTPException(404, "文件不存在")
+    return FileResponse(path, media_type="audio/wav", filename=filename if download else None)
+
+
+# ---------------------------------------------------------------- 后处理与导出
+
+import audio_post as apx
+
+# 各引擎的导入要求。单声道是 UE5/Unity 做 3D 衰减的前提：立体声素材不会被空间化。
+EXPORT_PRESETS = {
+    "ue5": {"rate": 48000, "bits": 16, "mono": True, "lufs": -16.0,
+            "label": "Unreal Engine 5",
+            "note": "48 kHz / 16-bit PCM / 单声道。要做 3D 衰减就必须单声道，立体声素材 UE 不会空间化。"},
+    "unity": {"rate": 48000, "bits": 16, "mono": True, "lufs": -16.0,
+              "label": "Unity",
+              "note": "48 kHz / 16-bit PCM / 单声道。"},
+    "wwise": {"rate": 48000, "bits": 24, "mono": False, "lufs": -16.0,
+              "label": "Wwise",
+              "note": "48 kHz / 24-bit，声道保持原样。压缩交给 Wwise 自己做，所以源文件给足精度。"},
+    "fmod": {"rate": 48000, "bits": 24, "mono": False, "lufs": -16.0,
+             "label": "FMOD",
+             "note": "48 kHz / 24-bit，声道保持原样。"},
+    "raw": {"rate": 0, "bits": 0, "mono": False, "lufs": None,
+            "label": "原样",
+            "note": "不改采样率、不改位深、不动响度，只按命名规则打包。"},
+}
+
+SUBTYPE = {16: "PCM_16", 24: "PCM_24", 32: "FLOAT"}
+
+
+def out_path(name: str):
+    """把 outputs 下的文件名解析成路径，顺便挡掉跑到目录外面的写法。"""
+    p = (OUT / name).resolve()
+    if p.parent != OUT.resolve() or p.suffix != ".wav" or not p.exists():
+        return None
+    return p
+
+
+# 命名规则里允许出现的占位符，整段 {...} 必须正好是其中之一
+_PLACEHOLDER = re.compile(r"\{([^}]*)\}")
+
+
+def export_name(s: str, fallback: str = "voice") -> str:
+    """导出用的文件名净化。
+
+    注意不要再起名叫 safe_name：视频上传那边已经有一个同名函数，
+    而且那个是白名单（只留字母数字点横杠和中文）。重名的话后定义的
+    会把前面的覆盖掉，视频上传就会悄悄换成这个更宽松的黑名单版本。
+    这里沿用白名单，口径和那边保持一致。
+    """
+    s = _BADNAME.sub("_", (s or "").strip())
+    s = s.strip("._")
+    return s[:60] or fallback
+
+
+class PostRequest(BaseModel):
+    file: str
+    lufs: float | None = Field(-16.0, ge=-40.0, le=0.0)   # None 就是不动响度
+    peak: float = Field(-1.0, ge=-12.0, le=0.0)
+    fade_in: float = Field(0.0, ge=0.0, le=5000.0)        # 毫秒
+    fade_out: float = Field(0.0, ge=0.0, le=5000.0)
+    trim: bool = False
+    shape: str = "equal_power"
+
+
+@app.post("/api/loudness")
+def measure_loudness(req: TextRequest):
+    """量一下某个输出的响度和真峰值，给界面显示用。"""
+    p = out_path(req.text)
+    if not p:
+        raise HTTPException(404, "文件不存在")
+    audio, sr = sf.read(str(p), dtype="float64")
+    return {"lufs": apx.loudness_lufs(audio, sr), "peak": apx.true_peak_db(audio, sr),
+            "seconds": round(len(audio) / sr, 2), "rate": sr}
+
+
+@app.post("/api/post")
+def post_process(req: PostRequest):
+    """对一个输出做响度归一 / 淡入淡出 / 掐静音，结果存成新文件。"""
+    p = out_path(req.file)
+    if not p:
+        raise HTTPException(404, "文件不存在")
+    audio, sr = sf.read(str(p), dtype="float64")
+    steps = []
+
+    if req.trim:
+        audio, (a, b) = apx.trim_silence(audio, sr)
+        if a or b:
+            steps.append(f"掐掉首 {a:.0f}ms、尾 {b:.0f}ms 的静音")
+    info = {}
+    if req.lufs is not None:
+        audio, info = apx.normalize(audio, sr, target_lufs=req.lufs, ceiling_db=req.peak)
+        steps.append(f"响度 {info['响度前']:.1f} → {info['响度后']:.1f} LUFS"
+                     + ("（被峰值上限挡住）" if info.get("削顶保护") else ""))
+    if req.fade_in or req.fade_out:
+        audio = apx.fade(audio, sr, req.fade_in, req.fade_out, req.shape)
+        steps.append(f"淡入 {req.fade_in:.0f}ms / 淡出 {req.fade_out:.0f}ms")
+    if not steps:
+        raise HTTPException(400, "没有勾选任何处理")
+
+    item_id = uuid.uuid4().hex[:8]
+    filename = f"{time.strftime('%Y%m%d-%H%M%S')}-post-{item_id}.wav"
+    sf.write(str(OUT / filename), audio, sr)
+    item = {"id": item_id, "kind": "post", "file": filename,
+            "text": "后处理：" + "；".join(steps), "from": req.file,
+            "lang": "", "voice": "", "seed": None, "character": "",
+            "duration": round(len(audio) / sr, 1), "took": 0.0,
+            "created": time.strftime("%Y-%m-%d %H:%M")}
+    add_history([item])
+    item["说明"] = steps
+    item["响度"] = info
+    return item
+
+
+class ExportEntry(BaseModel):
+    file: str
+    name: str = ""
+    character: str = ""
+    lang: str = ""
+
+
+class ExportRequest(BaseModel):
+    entries: list[ExportEntry]
+    preset: str = "ue5"
+    rate: int | None = None            # 不填就用 preset 的
+    bits: int | None = None
+    mono: bool | None = None
+    lufs: float | None = -16.0
+    peak: float = Field(-1.0, ge=-12.0, le=0.0)
+    fade_in: float = Field(0.0, ge=0.0, le=5000.0)
+    fade_out: float = Field(10.0, ge=0.0, le=5000.0)   # 默认给 10ms，掐掉结尾的爆音
+    trim: bool = True
+    pattern: str = Field("{index}_{character}_{name}", max_length=200)
+    start: int = Field(1, ge=0, le=99999)
+
+
+@app.get("/api/export/presets")
+def export_presets():
+    return EXPORT_PRESETS
+
+
+@app.post("/api/export")
+def export_for_engine(req: ExportRequest):
+    """按游戏引擎的要求批量转换 + 统一响度 + 命名，打成一个 zip。"""
+    if not req.entries:
+        raise HTTPException(400, "没有要导出的音频")
+    pre = EXPORT_PRESETS.get(req.preset)
+    if not pre:
+        raise HTTPException(400, f"不认识的预设：{req.preset}")
+
+    rate = pre["rate"] if req.rate is None else req.rate
+    bits = pre["bits"] if req.bits is None else req.bits
+    mono = pre["mono"] if req.mono is None else req.mono
+    lufs = req.lufs if req.preset != "raw" else None
+
+    buf = io.BytesIO()
+    used, report = set(), []
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for n, e in enumerate(req.entries, req.start):
+            p = out_path(e.file)
+            if not p:
+                report.append({"文件": e.file, "结果": "找不到，跳过"})
+                continue
+            audio, sr = sf.read(str(p), dtype="float64")
+            notes = []
+
+            if mono and audio.ndim == 2:
+                audio = audio.mean(axis=1)
+                notes.append("混成单声道")
+            if req.trim:
+                audio, (a, b) = apx.trim_silence(audio, sr)
+                if a or b:
+                    notes.append(f"掐静音 {a:.0f}/{b:.0f}ms")
+            if rate and rate != sr:
+                audio = apx.resample(audio, sr, rate)
+                notes.append(f"{sr}→{rate} Hz")
+                sr = rate
+            if lufs is not None:
+                audio, info = apx.normalize(audio, sr, target_lufs=lufs, ceiling_db=req.peak)
+                notes.append(f"{info['响度前']:.1f}→{info['响度后']:.1f} LUFS")
+                if info.get("削顶保护"):
+                    notes.append("增益被峰值上限挡住")
+            if req.fade_in or req.fade_out:
+                audio = apx.fade(audio, sr, req.fade_in, req.fade_out)
+
+            # 位深：PCM 要先夹住，否则溢出会绕回去变成爆音
+            sub = SUBTYPE.get(bits) or SUBTYPE[16]
+            if sub.startswith("PCM"):
+                over = float(np.max(np.abs(audio))) if audio.size else 0.0
+                if over > 1.0:
+                    audio = np.clip(audio, -1.0, 1.0)
+                    notes.append(f"超出满刻度 {20 * math.log10(over):.1f} dB，已夹住")
+
+            fields = {"index": f"{n:03d}", "name": export_name(e.name or p.stem, p.stem),
+                      "character": export_name(e.character, "") or "voice",
+                      "lang": export_name(e.lang, "") or "xx"}
+            # 只做占位符替换，不走 str.format：format 的格式说明符和属性访问
+            # 都能被用户利用——{index:>200000000} 会让 Python 去分配两亿字符
+            # 的串（实测 1.3 秒、几百 MB），而 MemoryError 还不在捕获范围里；
+            # {index.__class__} 则会把对象内部信息写进文件名。
+            unknown = [m.group(1) for m in _PLACEHOLDER.finditer(req.pattern)
+                       if m.group(1) not in fields]
+            if unknown:
+                raise HTTPException(400, "命名规则里有认不出的占位符：%s。可用的是 "
+                                         "{index} {name} {character} {lang}"
+                                         % "、".join("{%s}" % u for u in unknown[:4]))
+            arc = _PLACEHOLDER.sub(lambda m: fields[m.group(1)], req.pattern)
+            arc = export_name(arc, p.stem).strip("_-") or p.stem
+            arc = f"{arc}.wav"
+            while arc in used:
+                arc = f"{arc[:-4]}-{uuid.uuid4().hex[:4]}.wav"
+            used.add(arc)
+
+            tmp = io.BytesIO()
+            sf.write(tmp, audio, sr, subtype=sub, format="WAV")
+            z.writestr(arc, tmp.getvalue())
+            report.append({"文件": e.file, "导出为": arc, "处理": notes})
+
+        readme = [f"声坊导出：{pre['label']}", "",
+                  pre["note"], "",
+                  f"采样率：{rate or '原样'} Hz",
+                  f"位深：{bits or '原样'} bit",
+                  f"声道：{'单声道' if mono else '原样'}",
+                  f"响度：{'不处理' if lufs is None else f'{lufs} LUFS（上限 {req.peak} dBTP）'}",
+                  f"淡入/淡出：{req.fade_in:.0f} / {req.fade_out:.0f} ms",
+                  f"首尾静音：{'掐掉' if req.trim else '保留'}", "",
+                  f"共 {len(used)} 个文件。", "",
+                  "响度按 ITU-R BS.1770-4 测量（K 加权 + 门限），真峰值按 4 倍过采样估计。",
+                  "", "逐个文件做了什么：",
+                  ]
+        for x in report:
+            if x.get("导出为"):
+                readme.append("  %s  <-  %s%s" % (x["导出为"], x["文件"],
+                              ("   [" + "，".join(x.get("处理") or []) + "]")
+                              if x.get("处理") else ""))
+            else:
+                readme.append("  %s  —  %s" % (x["文件"], x.get("结果", "没导出")))
+        z.writestr("导出说明.txt", "\n".join(readme))
+
+    if not used:
+        raise HTTPException(400, "这些音频都找不到了")
+    name = f"shengfang-{req.preset}-{time.strftime('%Y%m%d-%H%M%S')}.zip"
+    return Response(buf.getvalue(), media_type="application/zip",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"',
+                             # HTTP 头只能装 latin-1，报告里有中文，所以先百分号编码；
+                             # 前端用 decodeURIComponent 解回来
+                             "X-Export-Report": urllib.parse.quote(
+                                 json.dumps(report, ensure_ascii=False), safe="")[:7000]})
+
+
+class RegenRequest(BaseModel):
+    ids: list[str] = []
+    character: str                      # 改完设置的角色 id
+
+
+@app.post("/api/regen")
+def regenerate(req: RegenRequest):
+    """角色的声线改过之后，把它之前生成的那些行用新设置重做一遍。"""
+    ch = find_character(req.character)
+    if not ch:
+        raise HTTPException(404, "没有这个角色")
+    hist = load_history()
+    picked = [h for h in hist
+              if h.get("kind") == "tts" and h.get("text")
+              and (h["id"] in req.ids if req.ids else h.get("character_id") == req.character)]
+    if not picked:
+        raise HTTPException(400, "没找到这个角色生成过的台词")
+
+    done, failed = [], []
+    for h in picked:
+        try:
+            done.append(generate_one(TTSRequest(
+                text=h["text"], lang=h.get("lang") or ch.get("lang", "ja"),
+                voice=ch.get("voice", ""), character=req.character)))
+        except HTTPException as e:
+            failed.append({"id": h["id"], "原因": str(e.detail)})
+        except Exception as e:
+            failed.append({"id": h["id"], "原因": f"{type(e).__name__}: {e}"})
+    return {"角色": ch["name"], "重做": len(done), "失败": failed, "结果": done}
+
+
+if __name__ == "__main__":
+    stale = reap_stale_workers()
+    if stale:
+        print("收掉了上次留下的引擎进程：%s" % "、".join(stale))
+    # 主力日语引擎在后台先加载，省去第一次生成时的等待
+    if worker_status("irodori")["installed"]:
+        worker_start("irodori")
+        print("正在后台预加载 Irodori…")
+    print("声坊已启动：在浏览器打开 http://127.0.0.1:7860   （关闭本窗口即退出）")
+    uvicorn.run(app, host="127.0.0.1", port=7860, log_level="warning")

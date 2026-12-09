@@ -1,0 +1,77 @@
+# ---- Python 环境 ----
+.venv/
+.venv-*/
+venv/
+__pycache__/
+*.py[cod]
+
+# ---- 模型与第三方引擎（十几 GB，由 setup 脚本自己下）----
+models/
+irodori/
+cosyvoice/
+*.onnx
+*.safetensors
+*.ckpt
+*.pt
+
+# ---- 运行产物 ----
+outputs/
+jobs/
+*.wav
+*.mp3
+*.flac
+app_log.txt
+launcher_log.txt
+install_log.txt
+test_log.txt
+bench_sfx.txt
+agent_install.txt
+
+# ---- 个人数据：绝对不要提交 ----
+# video/ 是你导入的视频和导出的成片
+video/
+*.mp4
+*.mov
+*.mkv
+*.webm
+# refs/ 是你自己的参考录音，voices_cloned.json 里是克隆出来的音色指纹
+refs/
+projects/
+voices_cloned.json
+voices_custom.json
+# characters.json 里是你给角色起的名字和绑定的声线，属于个人数据
+characters.json
+# presets.json 是各人自己的提示词库（属于个人创作内容），不随开源一起发出去。
+# 它服务的音效/音乐引擎已经移除，缺这个文件程序也照常运行（接口返回空）。
+presets.json
+dict.json
+
+# ---- 本机小工（遥控用），不属于发布内容 ----
+agent.py
+agent_tasks.py
+# tools_signed_py.ps1 会下载并安装 Python，是本机维护用的，不随开源发出去
+tools_signed_py.ps1
+agent_off.txt
+install_agent.bat
+uninstall_agent.bat
+
+# ---- 打包产物 ----
+build/
+dist/
+Output/
+release/
+*.spec
+Shengfang.exe
+*-Setup-*.exe
+*.zip
+
+# ---- 本地备份 ----
+*.bak
+*.old.*
+README.old.md
+
+# ---- 杂项 ----
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

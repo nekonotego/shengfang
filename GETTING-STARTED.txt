@@ -1,0 +1,86 @@
+Shengfang (声坊) — local text-to-speech
+
+Getting started
+---------------
+1. Double-click Shengfang.exe
+2. The first run opens a small window that prepares the environment: it installs
+   what it needs, Python included, so there is nothing to install beforehand.
+   This step needs a network connection and takes a few minutes.
+3. The app opens by itself once that is done. Every later launch is immediate,
+   and works with no network at all.
+
+This folder is only 11 MB because it ships no speech models. Install the ones
+you want from the app's own Engines (引擎) tab:
+
+  Japanese  Irodori-TTS    expressive; can laugh and sigh
+  English   Chatterbox     beats ElevenLabs in blind tests; clones from seconds of audio
+  Chinese   CosyVoice 3    0.81% character error rate, 18 dialects
+  Others    Qwen3-TTS      Korean, French, Spanish, Italian; 22 preset voices
+
+Each engine is a multi-gigabyte download, and you can keep using the rest of the
+app while one installs.
+
+One thing to know about CosyVoice
+---------------------------------
+It has no built-in voices. The voice comes entirely from a reference recording —
+that is what "zero-shot" means. Shengfang already wires up the Chinese female
+sample that ships with the model, so it works the moment it finishes installing;
+you do not have to supply a recording first.
+
+To give a character your own voice: on the cloning page, upload 5 to 10 seconds
+of clean audio (no background music, no reverb) and save it as a character. Every
+line generated for that character then uses the same voice — that is how you stop
+a character from drifting between voices.
+
+Its "instruction" box also takes requests such as "speak Sichuanese", "a little
+faster", or "quieter". It supports 18 Chinese dialects.
+
+What it needs
+-------------
+Windows 10 / 11 and an NVIDIA card with CUDA 12.8 support. 8 GB of VRAM is
+enough, because only one engine stays loaded at a time. Without a GPU you still
+get Kokoro for quick previews, but it does not sound like a person — which is the
+whole reason the other engines are here.
+
+All four engines installed take about 23 GB, models included.
+
+What you can do with it
+-----------------------
+- Synthesis: pick a language and a voice, type the line, generate
+- Characters: save a voice as a character, and that character always sounds the same
+- Script batch: write "Name: line" per row and generate a whole scene at once
+- Timeline: import a video and line the speech up against the picture
+- Export: convert to what UE5 / Unity / Wwise / FMOD want — sample rate, bit
+          depth and a single loudness target — then package under a naming
+          pattern, ready to drop into a project
+
+Licence and commercial use
+--------------------------
+Shengfang is MIT-licensed, and all four engines are under licences that permit
+commercial use (MIT / Apache-2.0). THIRD_PARTY.md has the details, including why
+some better-known models were left out.
+
+Chatterbox embeds an inaudible PerTh watermark in what it produces, to mark the
+audio as AI-generated.
+
+Please only clone voices you have the right to use.
+
+An engine installs but will not start?
+-------------------------------------
+Check Smart App Control, under "App and browser control" in Windows Security.
+While it is enforcing it refuses to load an unsigned Python, so the engine
+process never starts and the app cannot tell you why. Install a signed Python
+from python.org and the problem goes away: 3.10 for all the speech engines,
+3.12 for the app itself. The setup scripts check
+for it and print the download link when it is missing.
+
+You do not need to turn Smart App Control off. It cannot allow a single program,
+and once it is off, Windows only lets you re-enable it by reinstalling.
+
+For the same reason, Shengfang.exe and the installer are not code-signed either,
+so Smart App Control will not run them at all. On such a PC, install Python from
+python.org and double-click start.bat instead.
+
+The first generation after an install may be slow, or fail once and work on the
+retry. Windows screens newly written files until it has resolved their
+reputation, then lets them through.

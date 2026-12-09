@@ -1,0 +1,396 @@
+# 声坊 Shengfang
+
+A local text-to-speech studio for game development.
+Everything runs on your own machine — no API keys, no cloud, no per-character billing,
+and nothing you type or record ever leaves the computer.
+
+It was built for one specific need: Japanese, English and Chinese speech that sounds like a
+person talking, not like an AI reading aloud.
+
+Earlier versions also generated sound effects and music. Both were removed: the sound-effect
+model is licensed for non-commercial use only, and the music model pinned an old torch on
+Windows and took about 17 GB on its own. [THIRD_PARTY.md](THIRD_PARTY.md) has the details.
+
+> **Status:** works, used daily by its author, rough around the edges. Windows + NVIDIA only
+> for the good engines. All four engines are under licences that permit commercial use; read
+> [THIRD_PARTY.md](THIRD_PARTY.md) for the watermark and voice-cloning conditions they carry.
+
+## What it does
+
+- **Speech** — Japanese, English and Chinese each have a dedicated engine, with Korean,
+  French, Spanish and Italian handled by the multilingual one. Per-voice control over speed, emotion, tempo and pitch.
+  Japanese gets a reading preview and a user dictionary, so you can fix names the model
+  mispronounces.
+- **Characters** — every generation records its seed, so a voice you like can be saved as a
+  named character and reused. Without this, description-based voices invent a new speaker on
+  every run: the same line twice gives two different people.
+- **Voice cloning** — from a handful of your own short clips. (Your voice, or one you have
+  permission to use. See the ethics note in THIRD_PARTY.md.)
+- **Voice mixing** — blend built-in voices into a new one.
+- **Script batch** — paste a script with character names, get one wav per line and a zip.
+- **Export for a game engine** — convert to what UE5, Unity, Wwise or FMOD expect (sample
+  rate, bit depth, mono) and align every clip to one loudness target measured per
+  ITU-R BS.1770-4, the same standard those engines use, so nothing needs re-levelling after
+  import. Files are named from a pattern you control.
+- **Timeline** — the app opens here. Import a video, drop clips onto the track, drag them
+  into position and preview against the picture. Clips draw their own waveform, so you can
+  see where the sound actually is instead of guessing. Generate new speech from a panel
+  beside the timeline — what you make lands on the playhead without leaving the page. Projects save and reopen, and an autosave restores
+  whatever you had when you last closed the app. Export a mixed WAV, or — if `ffmpeg` is on
+  PATH — a copy of the video with the audio muxed in.
+- **Engines tab** — install each engine with a button; the installer log streams into the page.
+
+Five tabs, opening on 对轨 (timeline): 对轨 / 语音合成 (speech) / 剧本批量 (script batch) /
+导出 (export) / 引擎 (engines). The interface switches between Chinese, English and Japanese
+from the language menu at the bottom of the sidebar; this README and the getting-started notes
+come in the same three languages.
+
+## Requirements
+
+| | |
+|---|---|
+| OS | Windows 10 / 11 (a macOS launcher exists but is untested on the GPU engines) |
+| GPU | NVIDIA with CUDA 12.8 support. 8 GB VRAM is enough: only one engine stays
+        resident at a time, and the heaviest (CosyVoice 3) peaks around 3.5 GB.
+        Developed on an RTX 5060 Laptop (sm_120, 7.9 GB). |
+| Disk | 22.8 GB measured with all four engines installed, models included |
+| Python | 3.10+ — the setup scripts build their own isolated environments |
+
+Without a GPU you still get Kokoro, which is fine for checking timing but does not sound
+like a person. That was the whole reason the other engines are here.
+
+## Install
+
+**From a release:** download the folder, unzip it anywhere you like, and double-click
+`Shengfang.exe`. Nothing else is required — not even Python. On first launch a small window
+walks through preparing the environment: it installs `uv` if the machine does not have it,
+fetches its own Python, and installs the dependencies, then the app opens. That first run
+needs a network connection and takes a few minutes; every launch after that is immediate and
+works offline.
+
+The folder is about 11 MB because it ships no models. Speech engines are downloaded later,
+from the app's own 引擎 (Engines) tab — take only the ones you need.
+
+**From source:**
+
+```
+git clone https://github.com/nekonotego/shengfang.git
+cd shengfang
+start.bat            # finds any Python, hands off to launcher.py
+```
+
+There is also an installer, `Shengfang-Setup-<version>.exe`: double-click, next, done. It
+goes to `%LOCALAPPDATA%\Programs\Shengfang`, so it never asks for admin rights, adds a Start
+menu entry, and uninstalls cleanly — including the multi-gigabyte engine folders, while
+leaving your generated audio and cloned voices alone.
+
+To produce either one yourself: `python build_exe.py` makes `Shengfang.exe` with PyInstaller,
+and the release folder is that exe plus the application's own source files (`app.py`,
+`index.html`, `i18n.js`, `tts_worker.py`, `audio_post.py`, the setup scripts and the docs) — the
+launcher reads `app.py`, `index.html` and the rest from beside the exe rather than bundling
+them, so they have to travel together. `installer.iss` then builds the installer with
+[Inno Setup 6](https://jrsoftware.org/isdl.php) (`winget install JRSoftware.InnoSetup`,
+then `ISCC.exe installer.iss`); it takes the whole release folder with a wildcard, so the
+file list is maintained in one place and cannot drift out of sync again.
+
+Then open the **引擎 (Engines)** tab and click Install on the ones you want. Each engine is a
+separate multi-gigabyte download, so take only what you need — the tab shows what each one is
+for, how big it is, and streams the installer log while it runs. You can keep using the rest of
+the app while an engine downloads.
+
+| | |
+|---|---|
+| Irodori-TTS | Japanese — the one worth having |
+| Chatterbox | English — MIT, beats ElevenLabs in blind tests |
+| CosyVoice 3 | Chinese — 0.81% CER, 18 dialects |
+| Qwen3-TTS | Korean, French, Spanish, Italian — and a fallback for zh/ja/en |
+
+The equivalent scripts (`setup_irodori.bat`, `setup_chatterbox.bat`,
+`setup_cosyvoice.bat`, `setup_qwen.bat`) still work if you prefer a console.
+
+```
+setup_desktop.bat    # desktop shortcut, no console window
+```
+
+`setup_desktop.bat` installs `pywebview` and puts a shortcut on the desktop. After that the
+app opens in its own window with its own icon — no browser, no address bar. If pywebview or
+the WebView2 runtime is missing it falls back to opening a browser tab, so it always starts.
+
+## Install notes, or: why the setup scripts look the way they do
+
+Every oddity below is there because the plain approach failed on a real machine. If you are
+porting this or debugging an install, read this first — it will save you an evening.
+
+**The engines need a Python installed from python.org, not uv's own download.** On Windows 11
+with Smart App Control enforcing, an unsigned interpreter is refused outright: the engine
+process dies at `CreateProcess` with `WinError 4551, An Application Control policy has blocked
+this file`, and nothing in the app's own log explains why. uv's managed CPython builds are
+unsigned; the python.org installers are Authenticode-signed by the Python Software Foundation.
+So `_pysel.bat` checks `VerifiedAndReputablePolicyState` under
+`HKLM\SYSTEM\CurrentControlSet\Control\CI\Policy` and, when the value is 1, tells uv to use
+only a system Python and never to download one; `_pyneed.bat` then fails with a link to the
+python.org installer instead of silently building an environment that cannot start.
+
+`Shengfang.exe` and the Inno Setup installer are not code-signed, and Smart App Control
+refuses to run either of them: both die at `CreateProcess` with the same `WinError 4551`.
+Verified on the development machine — the installer never creates its target directory, and
+the exe never opens a port. So on a PC with Smart App Control enforcing, the supported route
+is a signed Python from python.org plus `start.bat`, not the exe and not the installer.
+Signing them would need a code-signing certificate, which this project does not have.
+
+Smart App Control cannot allow a single program, and turning it off is irreversible — Windows
+only lets you re-enable it by reinstalling. Installing a signed Python is the cheaper fix, and
+it is the one the scripts push you towards.
+
+Expect the first generation after an install to be slower, or to fail once and work on retry.
+Smart App Control also screens the unsigned `.pyd` and `.dll` files inside the wheels, and a
+freshly written file is blocked until Windows resolves its reputation. Observed on this
+machine: `_kaldifst.cp310-win_amd64.pyd` blocked at 07:09:44, the same file loading fine 45
+seconds later.
+
+**Chatterbox's own torch pin is overridden too.** `chatterbox-tts` pins `torch==2.6.0`, and
+installing it quietly replaces a CUDA build with that version — whose CUDA builds stop at
+sm_90, so on a Blackwell card the engine ran on the CPU without saying so. The setup installs
+`chatterbox-tts` first and then puts `torch 2.10.0+cu128` back on top. It also pins
+`setuptools<81`: the PerTh watermarker imports `pkg_resources`, and without it
+`perth.PerthImplicitWatermarker` is silently `None` and the model refuses to load.
+
+**CosyVoice 3 runs on Python 3.10, not 3.12.** `pyworld` ships no cp312 wheel for Windows, so
+pip tries to compile it and stops with *"Microsoft Visual C++ 14.0 or greater is required"*.
+Rather than make everyone install several gigabytes of build tools, the script uses 3.10,
+which is what CosyVoice targets anyway and which has prebuilt wheels.
+
+**`setuptools` is pinned below 81.** `pkg_resources` was removed after that, and
+`cosyvoice.flow.flow_matching` still imports it while loading the model. Without the pin you
+get `ModuleNotFoundError: No module named 'pkg_resources'` after a twelve-minute install.
+
+**Build isolation is off, and the environment is seeded first.** `openai-whisper` needs
+`pkg_resources` at build time and `pyworld` needs `numpy`, and neither declares it. So the
+script installs `setuptools wheel numpy Cython` before `-r requirements.txt` and passes
+`--no-build-isolation`.
+
+**CosyVoice's pinned `torch==2.3.1+cu121` is overridden with `2.10.0+cu128`.** cu121 builds
+contain kernels up to sm_90. On a Blackwell card (sm_120) every CUDA call dies with
+*"no kernel image is available for execution on the device"*. The model itself is fine on
+torch 2.10. Check your own card with `torch.cuda.get_arch_list()` before assuming a pin is safe.
+
+**`torchaudio.load` is replaced with a soundfile shim** (in `tts_worker.py`, not in the
+CosyVoice checkout, so re-cloning does not undo it). torchaudio 2.10 removed the old backends
+and routes `load()` through TorchCodec — `backend="soundfile"` is silently ignored — and
+TorchCodec wants separately installed FFmpeg libraries on Windows.
+
+**`<|endofprompt|>` is mandatory for CosyVoice 3.** Its LLM asserts that token 151646 appears
+in the text or the prompt text. Omit it and a worker thread dies, after which the vocoder
+reports the thoroughly unhelpful *"Kernel size can't be greater than actual input size"*.
+Everything before the token is treated as system context; the reference transcript goes after it.
+
+**Three files of the CosyVoice download are skipped**, saving about 4 GB: `llm.rl.pt` (never
+referenced), `speech_tokenizer_v3.batch.onnx` (only used when the `onnx_path` environment
+variable is set) and `flow.decoder.estimator.fp32.onnx` (only needed to build a TensorRT
+engine). Set `SF_COSY_FULL=1` before running the setup if you want the complete set.
+
+**The `.bat` files are ASCII-only on purpose.** Non-ASCII bytes in a batch file are read
+through the OEM code page, and on a machine where that is not 936 the mis-decoding can break
+quoting and caret continuations — one earlier script failed with `'ller' is not recognized`.
+Anything that needs non-ASCII text, including the Chinese desktop-shortcut name, lives in a
+`.py` file instead (`make_shortcut.py`, `fetch_cosyvoice.py`, `build_exe.py`).
+
+**Engines do not share a torch copy unless they match exactly.** `uv` hardlinks wheels out of
+its cache, but only an identical Python minor version *and* identical torch build hit the same
+cache entry — cp310 and cp312 wheels are different files. Clearing the uv cache also breaks
+sharing for environments that were already built, because their files stop pointing at any
+cache entry and cannot be re-linked after the fact.
+
+## How it is put together
+
+```
+launcher.py      first-run bootstrap with a progress window; becomes Shengfang.exe
+projects/        saved timelines (JSON) — gitignored, they are yours
+main.py          desktop entry — serves the backend in a thread, opens a native window
+app.py           FastAPI backend: routing, voices, history, engine supervision
+index.html       the whole interface, one file, no build step
+i18n.js          interface translations (Chinese is the source text; English and Japanese)
+tts_worker.py    speech engines (Irodori / Chatterbox / CosyVoice 3 / Qwen3), each in its own
+                 process + venv
+audio_post.py    loudness (ITU-R BS.1770-4), fades and game-engine export
+```
+
+Keyboard, on the timeline: space plays and pauses, Home rewinds, Delete removes the selected
+clip, arrow keys nudge it by 0.1 s (1 s with Shift).
+
+Each engine lives in its own virtual environment and its own process, talking to the backend
+over localhost HTTP. They have incompatible dependency trees, and this way one engine
+crashing cannot take the app down. Because 8 GB of VRAM only fits one of them at a time,
+starting an engine stops the others.
+
+## Speed
+
+Measured on an RTX 5060 Laptop (8 GB), November–December 2026:
+
+| | first load | per generation |
+|---|---|---|
+| Japanese (Irodori v4.1-Small) | about 1 min | real-time or faster |
+| English (Chatterbox) | about 2 min | about 5× the length of the audio |
+| Korean / French / Spanish / Italian (Qwen3-TTS) | about 1 min | 7–10× the length of the audio |
+
+Qwen3-TTS is the slowest: a five-second line takes 30–60 seconds. The first line after
+loading an engine is slower again while it warms up. That is fine for a handful
+of lines and tedious for a long script.
+
+## Privacy
+
+Nothing is uploaded. Models are downloaded once from Hugging Face during setup and then run
+offline. Your reference recordings (`refs/`), cloned voices and user dictionary stay on disk
+and are excluded from git by `.gitignore` — check it before you push a fork.
+
+## Licence
+
+The application code is MIT — see [LICENSE](LICENSE).
+
+The four speech engines are MIT (Irodori-TTS, Chatterbox) or Apache-2.0 (CosyVoice 3,
+Qwen3-TTS), and all of them permit commercial use of what they generate. Two conditions come
+with them: Chatterbox embeds an inaudible PerTh watermark that marks its output as
+AI-generated, and Irodori-TTS forbids impersonating someone without their consent — clone only
+your own voice, or one you have permission to use. The details, and why some stronger
+non-commercial models were left out, are in [THIRD_PARTY.md](THIRD_PARTY.md).
+
+---
+
+# 中文
+
+声坊是一个本地的语音合成工作台，给做游戏用的。全部在自己机器上跑：不用 API key、不连云、
+不按字收费，输入的文字和录的音都不会离开这台电脑。
+
+做它的起因很具体：要日语、英语、中文的**真人感**配音，不是 AI 念稿那种调子。
+（早期版本带过音效和音乐生成，后来去掉了——音效那个模型是非商用许可，
+音乐那个在 Windows 上硬锁旧版 torch 且独占十几 GB，都不值得留。详见 THIRD_PARTY.md。）
+
+**四个引擎，各管一摊**
+
+| | 引擎 | 许可 | 特点 |
+|---|---|---|---|
+| 日语 | Irodori-TTS v4.1 | MIT | 表情丰富，能做笑声叹气 |
+| 英语 | Chatterbox | MIT | 盲测胜过 ElevenLabs，几秒录音就能克隆 |
+| 中文 | CosyVoice 3 | Apache-2.0 | 字错率 0.81%，18 种方言 |
+| 韩/法/西/意 | Qwen3-TTS | Apache-2.0 | 22 个预设音色，中日英也能兜底 |
+
+另外带一个 Kokoro 用来快速预览时序，它不像真人——其他几个就是为这个加的。
+
+**能做什么**：**对轨**是主场——导入视频，把语音摆到轨上拖着对位，片段上画着波形所以看得见
+声音在哪儿，旁边直接生成新语音（做完自动落到播放头），工程能存档、下次打开自动接上，
+最后导出混好的音轨或带声音的视频。另外有语音合成（语速/音高可调，日语带读音预览和自定义词典）、
+**角色**（把一个声线存成角色，之后同一个角色永远是同一个声音）、声音克隆、
+剧本批量出音（一行一个 wav）、以及**导出到游戏引擎**——按 UE5 / Unity / Wwise / FMOD 的
+要求统一采样率、位深、声道，把所有片段的响度按 ITU-R BS.1770-4 对齐到同一个值，
+再按命名规则打包。
+
+**硬件**：Windows 10/11 + 支持 CUDA 12.8 的 NVIDIA 显卡。8 GB 显存够用——同一时间只加载一个
+引擎，最重的 CosyVoice 3 峰值约 3.5 GB。四个引擎全装约 23 GB（含模型）。
+开发机是 RTX 5060 Laptop（sm_120，7.9 GB）。
+
+**安装**：下载发布的文件夹，解压到任意位置，双击 `Shengfang.exe`。**连 Python 都不用装**——
+第一次运行会弹一个小窗口自己准备环境（没有 uv 会自动装，Python 它自己下），要联网、几分钟；
+之后每次双击都是直接进，离线可用。文件夹只有 11 MB，因为不含模型：进去之后在**「引擎」页**
+按需安装，每个几个 G，页面上写了各自是干什么的、多大，安装过程日志实时滚动，这期间别的功能照用。
+也可以手动跑 `setup_*.bat`。最后 `setup_desktop.bat` 会在桌面放一个快捷方式，从此是独立窗口，
+没有浏览器地址栏。
+
+**Windows 11 的「智能应用控制」**：如果你开着它（Windows 安全中心 →「应用和浏览器控制」），
+引擎会装得上但起不来，而且界面上看不出原因——它拒绝加载没有签名的 Python 解释器，
+而 uv 自己下载的那份没有签名。办法是装一份 python.org 的签名版 Python（引擎都用 3.10，
+程序本身用 3.12），安装脚本会自己检测并在缺的时候给出下载链接。**不需要关掉智能应用控制**——
+它没法只放行一个程序，而且关了之后只能重装 Windows 才能再开。
+而且要注意:`Shengfang.exe` 和安装包都**没有代码签名**,智能应用控制连它们本身都不让跑
+(同样是 `WinError 4551`,开发机上实测:安装包连目标目录都没建出来,exe 也没开端口)。
+所以开着智能应用控制的机器上,走得通的是「python.org 签名版 Python + `start.bat`」,
+不是双击 exe,也不是装机包。给它们签名需要代码签名证书,本项目没有。
+另外装完第一次生成可能慢一点或者失败一次重试就好：轮子里没签名的 `.pyd`
+在 Windows 查完文件信誉之前会被挡住，查完就放行。
+
+**CosyVoice 要单独说一句**：它没有内置音色，声音完全由一段参考音频决定（零样本）。本程序已经
+接好它自带的中文女声，装完直接能用；要做自己的角色声音就去克隆页上传 5–10 秒干净录音存成角色。
+
+**快捷键**（对轨页）：空格播放/暂停、Home 回开头、Delete 删除选中片段、方向键微调 0.1 秒
+（按住 Shift 是 1 秒）。
+
+**商用**：本程序 MIT，四个引擎的许可都允许商用。Chatterbox 的输出带听不见的 PerTh 水印，
+用来标明这是 AI 生成的。声音克隆请只用在你有权使用的声音上。
+
+# 日本語
+
+声坊（Shengfang）は、ゲーム制作のためのローカル音声合成ツールです。すべて自分のマシンで
+動きます。API キーは不要、クラウドにもつながらず、文字数課金もありません。入力した文章や
+録音がこのパソコンから出ることはありません。
+
+作った理由ははっきりしています。日本語・英語・中国語で、**人が喋っているように聞こえる**
+音声が欲しかったからです。AI が原稿を読み上げるあの調子ではなく。
+（初期の版には効果音と音楽の生成もありましたが、外しました。効果音のモデルは非商用
+ライセンスで、音楽のほうは Windows で古い torch に固定され十数 GB を占有したためです。
+詳細は THIRD_PARTY.md にあります。）
+
+**四つのエンジン、それぞれの担当**
+
+| | エンジン | ライセンス | 特徴 |
+|---|---|---|---|
+| 日本語 | Irodori-TTS v4.1 | MIT | 表情豊かで、笑いやため息も出せる |
+| 英語 | Chatterbox | MIT | ブラインド評価で ElevenLabs を上回る。数秒の録音で複製 |
+| 中国語 | CosyVoice 3 | Apache-2.0 | 文字誤り率 0.81%、方言 18 種 |
+| 韓・仏・西・伊 | Qwen3-TTS | Apache-2.0 | プリセット音声 22 種。中日英にも使える |
+
+ほかにタイミング確認用の Kokoro も入っていますが、人の声には聞こえません。
+だからこそ他のエンジンを用意しています。
+
+**できること**：主役は**タイムライン**です。動画を読み込み、音声をトラックに並べて
+ドラッグで合わせます。クリップに波形が描かれるので音がどこにあるか目で見えますし、
+その横で新しい音声をそのまま生成できます（生成すると再生ヘッドの位置に入ります）。
+プロジェクトは保存でき、次に開くとそのまま続けられます。最後にミックスした音声、
+または音声付きの動画として書き出せます。ほかに音声合成（速度・音高の調整、
+日本語は読みのプレビューとユーザー辞書つき）、**キャラクター**（声をキャラクターとして
+保存すると以後ずっと同じ声になります）、声のクローン、台本の一括生成（1 行 1 ファイル）、
+そして**ゲームエンジンへの書き出し**があります。書き出しでは UE5 / Unity / Wwise / FMOD
+それぞれの要求に合わせてサンプリング周波数・ビット深度・チャンネルを揃え、
+全クリップのラウドネスを ITU-R BS.1770-4 で同じ値に合わせたうえで、
+命名規則どおりにまとめます。
+
+**動作環境**：Windows 10/11 と、CUDA 12.8 に対応した NVIDIA のカード。同時に読み込まれる
+エンジンは一つだけなので VRAM は 8 GB で足ります（最も重い CosyVoice 3 が約 3.5 GB）。
+四つすべて入れるとモデルを含めて約 23 GB。開発機は RTX 5060 Laptop（sm_120、7.9 GB）です。
+
+**インストール**：配布フォルダをダウンロードし、好きな場所に展開して `Shengfang.exe` を
+ダブルクリックするだけです。**Python も必要ありません。** 初回だけ小さなウィンドウが開いて
+環境を準備します（uv がなければ自動で入れ、Python 自体も取得します）。ネット接続が必要で
+数分かかりますが、以後はすぐ起動し、オフラインでも動きます。フォルダが 11 MB しかないのは
+モデルを同梱していないためです。起動後に「引擎（エンジン）」タブから必要なものだけ
+入れてください。それぞれ数 GB で、各エンジンの用途と容量が画面に出ており、
+インストール中もログが流れ、他の機能はそのまま使えます。`setup_*.bat` を手で実行しても
+かまいません。最後に `setup_desktop.bat` を実行すると、デスクトップにショートカットが
+作られ、ブラウザのアドレスバーのない独立したウィンドウで開くようになります。
+
+**Windows 11 の「スマート アプリ コントロール」**：これが有効な場合、エンジンは入っても
+起動せず、画面には理由が出ません。署名のない Python インタープリターの読み込みが拒否される
+ためで、uv が自分でダウンロードするビルドには署名がありません。対処は python.org の署名付き
+Python を入れることです（エンジンはすべて 3.10、アプリ本体は 3.12）。セットアップ
+スクリプトが自動で判定し、無い場合はダウンロード先を表示します。**スマート アプリ
+コントロールを切る必要はありません**。個別のアプリだけを許可することはできず、一度切ると
+Windows を再インストールしないと戻せません。さらに注意点として、`Shengfang.exe` とインストーラーには**コード署名がありません**。
+スマート アプリ コントロールはこの二つ自体の実行を拒否します(同じ `WinError 4551`。
+開発機での実測ではインストーラーは対象フォルダを作る前に止まり、exe もポートを開きません)。
+したがって有効な環境では、python.org の署名付き Python と `start.bat` という経路が
+サポート対象で、exe のダブルクリックやインストーラーでは動きません。署名するには
+コード署名証明書が必要で、本プロジェクトは所持していません。
+なお導入直後の初回生成は遅かったり一度失敗
+したりします。ホイール内の署名のない `.pyd` は Windows がファイルの評価を終えるまで
+ブロックされ、終われば通ります。
+
+**CosyVoice だけ補足**：このモデルには内蔵の音声がなく、声は参照音声だけで決まります
+（ゼロショット）。本ソフトでは付属の中国語女性の見本を割り当ててあるので、入れたらすぐ
+使えます。自分のキャラクターの声にしたい場合は、クローンのページで 5〜10 秒のきれいな
+録音を読み込み、キャラクターとして保存してください。
+
+**ショートカット**（タイムライン）：スペースで再生／一時停止、Home で先頭へ、
+Delete で選択クリップを削除、矢印キーで 0.1 秒単位の微調整（Shift を押しながらで 1 秒）。
+
+**商用利用**：本ソフトは MIT ライセンスで、四つのエンジンはいずれも商用利用が
+認められたライセンスです。Chatterbox の出力には AI 生成であることを示す聞こえない
+PerTh ウォーターマークが入ります。声のクローンは、ご自身に権利のある声にのみ
+お使いください。

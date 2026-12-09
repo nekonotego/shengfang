@@ -1,0 +1,11 @@
+kokoro-onnx==0.6.1
+misaki==0.7.4
+fugashi
+jaconv
+mojimoji
+unidic-lite
+soundfile
+numpy
+fastapi
+uvicorn
+pywebview>=5.0
