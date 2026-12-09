@@ -2,7 +2,8 @@
 """对抗性测试：拿畸形输入打自己的接口。
 
 这不是"确认功能正常"的测试，是专门找破绽的：路径穿越、格式串滥用、
-超长输入、畸形 Range、并发。跑之前先 serve_test 起一个实例。
+超长输入、畸形 Range、跨站请求、DNS 重绑定、直接打引擎进程。
+跑之前先 serve_test 起一个实例。测试造出来的工程和视频文件，结束时会删掉。
 """
 from __future__ import annotations
 
@@ -19,6 +20,12 @@ PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 7880
 BASE = "http://127.0.0.1:%d" % PORT
 ROOT = os.path.dirname(os.path.abspath(__file__))
 findings = []
+# 结束时只删测试自己造出来的文件——以前跑完会留下 evil.json、CON 这些。
+# 两个条件都要满足才删：开测时不存在，而且是测试亲手请求创建、服务端回报的那个名字。
+# 只按"新出现"删的话，测试运行期间你自己在声坊里存的工程也会被一起删掉。
+_before = {d: set(os.listdir(os.path.join(ROOT, d))) if os.path.isdir(os.path.join(ROOT, d)) else set()
+           for d in ("projects", "video")}
+_created = {"projects": set(), "video": set()}
 
 
 def rec(sev, title, detail):
@@ -32,8 +39,11 @@ def ok(title, detail=""):
 
 def call(path, body=None, method=None, raw=False, timeout=30, headers=None):
     data = json.dumps(body).encode() if body is not None else None
-    h = {"Content-Type": "application/json"}
+    # 默认扮成声坊自己的页面（带 X-Shengfang），这样测的是接口内部的校验；
+    # 第 6 节再专门去掉它、换成别的网站来打。
+    h = {"Content-Type": "application/json", "X-Shengfang": "1"}
     h.update(headers or {})
+    h = {k: v for k, v in h.items() if v is not None}
     req = urllib.request.Request(BASE + path, data=data,
                                  method=method or ("POST" if data else "GET"), headers=h)
     try:
@@ -152,11 +162,12 @@ for nm in ["../evil.mp4", "..\\evil.mp4", "..", ".", "CON", "a\x00b.mp4", "x" * 
     except Exception:
         continue
     req = urllib.request.Request(BASE + "/api/video?name=" + q, data=tiny, method="POST",
-                                 headers={"Content-Type": "application/octet-stream"})
+                                 headers={"Content-Type": "application/octet-stream", "X-Shengfang": "1"})
     try:
         with urllib.request.urlopen(req, timeout=20) as r:
             d = json.loads(r.read().decode("utf-8", "replace"))
         saved = d.get("name") or d.get("file") or str(d)
+        _created["video"].add(os.path.basename(str(saved)))
         p = os.path.normpath(os.path.join(ROOT, "video", str(saved)))
         inside = os.path.commonpath([p, os.path.join(ROOT, "video")]) == os.path.join(ROOT, "video")
         if not inside:
@@ -195,8 +206,12 @@ print("=" * 70)
 code, d = call("/api/tts", {"text": "あ" * 200000, "lang": "ja-irodori", "voice": "custom"}, timeout=30)
 ok("超长文本", "%s %s" % (code, str(d)[:90]))
 code, d = call("/api/project", {"name": "x" * 5000, "clips": []})
+if code == 200 and isinstance(d, dict) and d.get("file"):
+    _created["projects"].add(os.path.basename(d["file"]) + ".json")
 ok("超长工程名", "%s %s" % (code, str(d)[:90]))
 code, d = call("/api/project", {"name": "../../../evil", "clips": []})
+if code == 200 and isinstance(d, dict) and d.get("file"):
+    _created["projects"].add(os.path.basename(d["file"]) + ".json")
 if code == 200:
     import glob
     leaked = glob.glob(os.path.join(ROOT, "*evil*.json")) + glob.glob(os.path.join(ROOT, "..", "*evil*.json"))
@@ -208,6 +223,83 @@ else:
     ok("工程名被拒", code)
 code, d = call("/api/export", {"entries": [], "preset": "../../etc"}, timeout=20)
 ok("不存在的预设", "%s %s" % (code, str(d)[:90]))
+
+print()
+print("=" * 70)
+print("6. 别的网页借你的浏览器打声坊（跨站请求 / DNS 重绑定）")
+print("=" * 70)
+
+
+def expect_block(title, code, d):
+    if code == 403:
+        ok(title, code)
+    else:
+        rec("严重", title + " 没被拦住", "%s %s" % (code, str(d)[:120]))
+
+
+# 跨站：浏览器会带上对方网站的 Origin；no-cors 请求带不了自定义头
+for path, method in (("/api/engine/nosuch/install", "POST"), ("/api/engine/nosuch/start", "POST"),
+                     ("/api/video?name=attack.mp4", "POST"), ("/api/history/xxx", "DELETE"),
+                     ("/api/clone?id=xxx", "DELETE")):
+    code, d = call(path, body={} if method == "POST" else None, method=method,
+                   headers={"X-Shengfang": None, "Content-Type": "text/plain"})
+    expect_block("跨站 %s %s（不带 X-Shengfang）" % (method, path.split("?")[0]), code, d)
+code, d = call("/api/dict", {"word": "x", "reading": "エックス"},
+               headers={"Origin": "https://evil.example"})
+expect_block("带了请求头、但 Origin 是别的网站", code, d)
+code, d = call("/api/history", headers={"Origin": "null"})
+expect_block("Origin: null（本地文件、沙箱 iframe）", code, d)
+# 重绑定：攻击者的域名解析到 127.0.0.1，Host 头是他的域名，浏览器认为是同源
+for host in ("evil.example", "evil.example:%d" % PORT, "127.0.0.1.evil.example", "localhost.evil.example"):
+    code, d = call("/api/clone", headers={"Host": host})
+    expect_block("DNS 重绑定 Host=%s 读克隆音色列表" % host, code, d)
+code, d = call("/api/history", headers={"Host": "localhost:%d" % PORT})
+if code == 200:
+    ok("正常的 Host=localhost 仍然能用", code)
+else:
+    rec("一般", "正常的 Host=localhost 被误拦", code)
+
+print()
+print("=" * 70)
+print("7. 绕过主程序，直接打后台引擎进程")
+print("=" * 70)
+for port in (7862, 7863, 7864, 7865):
+    import socket
+    with socket.socket() as so:
+        so.settimeout(0.3)
+        if so.connect_ex(("127.0.0.1", port)) != 0:
+            print("[ 跳过 ] 端口 %d 没有引擎在跑" % port)
+            continue
+    url = "http://127.0.0.1:%d/" % port
+    for title, hdr in (("text/plain、无令牌（网页 no-cors 能发的）", {"Content-Type": "text/plain"}),
+                       ("JSON、错令牌", {"Content-Type": "application/json", "X-Shengfang-Token": "nope"}),
+                       ("Host 是别的域名", {"Content-Type": "application/json", "Host": "evil.example"})):
+        req = urllib.request.Request(url, data=b'{"text":"x"}', method="POST", headers=hdr)
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                rec("严重", "引擎 %d 接受了：%s" % (port, title), r.status)
+        except urllib.error.HTTPError as e:
+            (ok if e.code == 403 else lambda t, d: rec("一般", t, d))("引擎 %d 拒绝 %s" % (port, title), e.code)
+        except Exception as e:
+            rec("一般", "引擎 %d 请求异常：%s" % (port, title), e)
+    req = urllib.request.Request(url + "shutdown", data=b"{}", method="POST",
+                                 headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            rec("严重", "没带令牌就能让引擎 %d 退出" % port, r.status)
+    except urllib.error.HTTPError as e:
+        (ok if e.code == 403 else lambda t, d: rec("一般", t, d))("引擎 %d 拒绝无令牌的 /shutdown" % port, e.code)
+
+# 收拾测试自己造出来的文件
+_created["video"].add("attack.mp4")              # 第 6 节万一没拦住，会留下这个
+for d, before in _before.items():
+    full = os.path.join(ROOT, d)
+    if os.path.isdir(full):
+        for name in (set(os.listdir(full)) - before) & _created[d]:
+            try:
+                os.remove(os.path.join(full, name))
+            except OSError:
+                pass
 
 print()
 print("=" * 70)

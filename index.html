@@ -472,8 +472,13 @@ function el(tag, props, ...kids) {
   for (const k of kids) n.append(k);
   return n;
 }
+/* 每个请求都带 X-Shengfang：后端对会改东西的请求只认带它的。
+   别的网站带不了这个头（带了就要预检，而后端不回 CORS 头），这样它们就没法借你的浏览器操作声坊。 */
+const SF_HEADERS = { "X-Shengfang": "1" };
+const WORKER_ENGINES = ["qwen", "irodori", "chatterbox", "cosyvoice"];   // 跑在后台进程里、要先加载的引擎
+const isWorker = (l) => !!l && WORKER_ENGINES.includes(l.engine);
 async function api(url, method, body) {
-  const r = await fetch(url, { method: method || "GET", headers: body ? { "Content-Type": "application/json" } : undefined, body: body ? JSON.stringify(body) : undefined });
+  const r = await fetch(url, { method: method || "GET", headers: body ? { ...SF_HEADERS, "Content-Type": "application/json" } : SF_HEADERS, body: body ? JSON.stringify(body) : undefined });
   const d = await r.json();
   if (!r.ok) throw new Error(d.detail || "请求失败");
   return d;
@@ -943,7 +948,7 @@ async function useVideoFile(f) {
   vid().onloadedmetadata = () => stageRender();
   vid().onseeked = () => { if (!stage.playing) { stage.t0 = vid().currentTime; stageHead(); } };
   try {
-    const r = await fetch("/api/video?name=" + encodeURIComponent(f.name), { method: "POST", body: f });
+    const r = await fetch("/api/video?name=" + encodeURIComponent(f.name), { method: "POST", headers: SF_HEADERS, body: f });
     const d = await r.json();
     if (!r.ok) throw new Error(d.detail || "复制失败");
     stage.video.name = d.name;
@@ -1353,7 +1358,7 @@ $("exGo").onclick = async () => {
   };
   try {
     const r = await fetch("/api/export", { method: "POST",
-      headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      headers: { ...SF_HEADERS, "Content-Type": "application/json" }, body: JSON.stringify(body) });
     if (!r.ok) {
       let msg = "导出失败。";
       try { msg = (await r.json()).detail || msg; } catch (e) { /* 不是 json 就用默认话术 */ }
@@ -1447,11 +1452,11 @@ $("scGo").onclick = async () => {
   if (state.busy) return;
   if (!lines.length) { $("scMsg").textContent = "剧本是空的。"; return; }
   const l = cur();
-  if (!l || !(l.engine === "irodori" || l.engine === "qwen" || l.engine === "kokoro" || l.engine === "aivis")) { $("scMsg").textContent = "当前引擎不支持。"; return; }
+  if (!l || !(isWorker(l) || l.engine === "kokoro" || l.engine === "aivis")) { $("scMsg").textContent = "当前引擎不支持。"; return; }
   state.busy = true; $("scGo").disabled = true; $("scZip").hidden = true; $("scMsg").textContent = "";
   state.scDone = [];
   try {
-    if (l.engine === "irodori" || l.engine === "qwen") {
+    if (isWorker(l)) {
       $("scGo").textContent = "加载模型中…";
       await api("/api/engine/" + l.engine + "/start", "POST");
       await waitReady(l.engine, $("scMsg"));
@@ -1488,7 +1493,7 @@ function renderScResults() {
   }));
 }
 $("scZip").onclick = async () => {
-  const r = await fetch("/api/zip", { method: "POST", headers: { "Content-Type": "application/json" },
+  const r = await fetch("/api/zip", { method: "POST", headers: { ...SF_HEADERS, "Content-Type": "application/json" },
     body: JSON.stringify({ entries: state.scDone.map((x) => ({ file: x.file, name: x.speaker || "line" })) }) });
   if (!r.ok) { $("scMsg").textContent = "打包失败。"; return; }
   const blob = await r.blob();
@@ -1501,6 +1506,8 @@ function renderLangs() {
   /* 按引擎分组。Irodori 和 Qwen 能力不同，Kokoro 只是快速预览，
      十一个标签并排摊着看不出区别。 */
   const groupOf = (l) => l.engine === "irodori" ? "日语主力 · Irodori"
+    : l.engine === "chatterbox" ? "英语主力 · Chatterbox"
+    : l.engine === "cosyvoice" ? "中文主力 · CosyVoice 3"
     : (l.engine === "qwen" ? "多语言 · Qwen3"
       : (l.engine === "aivis" ? "AivisSpeech" : "快速预览 · Kokoro"));
   const box = $("langs");
@@ -1524,10 +1531,10 @@ function renderLangs() {
   $("text").lang = isJa ? "ja" : l.code;
   $("jaTools").hidden = !isJa;
   $("emotionWrap").hidden = !isAivis; $("tempoWrap").hidden = !isAivis;
-  const worker = l.engine === "qwen" || l.engine === "irodori";
+  const worker = isWorker(l);
   $("instructWrap").hidden = !l.instruct; $("instructLabel").textContent = l.instruct || ""; $("instruct").placeholder = l.placeholder || "";
   $("emojiWrap").hidden = l.engine !== "irodori";
-  $("speedWrap").hidden = l.engine === "qwen";
+  $("speedWrap").hidden = ["qwen", "chatterbox", "cosyvoice"].includes(l.engine);   // 这几个引擎不读语速参数
   $("voices").parentElement.hidden = !l.voices.length;
   state.sex = "all";
   $("engineNote").hidden = !worker;
@@ -1535,7 +1542,7 @@ function renderLangs() {
   const iro = l.engine === "irodori";
   $("cfgSpeakerWrap").hidden = !iro; $("cfgCaptionWrap").hidden = !iro;
   $("pitchWrap").hidden = !worker;
-  $("clRefWrap").hidden = l.engine !== "qwen";
+  $("clRefWrap").hidden = !(l.engine === "qwen" || l.engine === "cosyvoice");   // 这两个要参考音频的文字稿
   if (worker) refreshEngine(l.engine, $("engineNote"));
   $("readHint").textContent = isAivis
     ? "这里显示的是参考读音；AivisSpeech 有自己的读法，但下面词典里的词同样会被替换。"
@@ -1638,7 +1645,7 @@ async function generate() {
   state.busy = true; $("go").disabled = true; $("go").textContent = "生成中…"; $("msg").textContent = "";
   try {
     const l = cur();
-    if (l.engine === "qwen" || l.engine === "irodori") {
+    if (isWorker(l)) {
       $("go").textContent = "加载模型中…";
       await api("/api/engine/" + l.engine + "/start", "POST");
       await waitReady(l.engine, $("engineNote"));

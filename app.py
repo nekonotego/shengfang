@@ -16,6 +16,7 @@ import math
 import os
 import random
 import re
+import secrets
 import socket
 import shutil
 import subprocess
@@ -33,7 +34,7 @@ import numpy as np
 import soundfile as sf
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 ROOT = Path(__file__).resolve().parent
@@ -150,35 +151,123 @@ LANGS = {
 
 app = FastAPI(title="声坊")
 _lock = threading.Lock()
+
+
+# ---------- 来源校验 ----------
+# 只监听 127.0.0.1 挡不住浏览器：你开着声坊时打开的任何网页，都能往这里发请求。
+#   · 跨站请求：表单或 no-cors 的 fetch 不需要预检，空请求体的 POST、原样读取请求体的
+#     上传接口都会被执行（启动安装、覆盖视频文件）。
+#   · DNS 重绑定：攻击者把自己的域名临时解析到 127.0.0.1，浏览器就把他的页面当成本站，
+#     接口返回的内容全都读得到——包括用你克隆的声音生成任意一句话再下载走。
+# 对策两条：Host 必须是本机名字（重绑定时 Host 是攻击者的域名）；会改东西的请求必须带
+# 自定义请求头（跨站带自定义头就要预检，而这里不回 CORS 头，预检必然失败）。
+LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
+CLIENT_HEADER = "x-shengfang"
+SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+
+
+def _hostname(value: str) -> str:
+    value = (value or "").strip().lower()
+    if value.startswith("["):                       # [::1]:7860
+        return value[1:value.find("]")] if "]" in value else value
+    return value.rsplit(":", 1)[0] if value.count(":") == 1 else value
+
+
+@app.middleware("http")
+async def _guard(request: Request, call_next):
+    if _hostname(request.headers.get("host", "")) not in LOCAL_HOSTS:
+        return JSONResponse({"detail": "只接受来自本机的访问"}, status_code=403)
+    origin = request.headers.get("origin")
+    if origin is not None and _hostname(urllib.parse.urlsplit(origin).netloc) not in LOCAL_HOSTS:
+        return JSONResponse({"detail": "不接受来自其他网页的请求"}, status_code=403)
+    if request.method not in SAFE_METHODS and request.headers.get(CLIENT_HEADER) != "1":
+        return JSONResponse({"detail": "缺少 X-Shengfang 请求头"}, status_code=403)
+    return await call_next(request)
 _kokoro = None
 _ja_g2p = None
 
 
 # ---------- 通用 ----------
 
+def _load_worker_token() -> str:
+    """引擎进程只认带这个令牌的请求。存在文件里而不是每次现生成：
+    程序重启后接着用上次留下的引擎（见 worker_status 的"收养"）时，令牌还对得上。"""
+    path = ROOT / ".worker_token"
+    try:
+        tok = path.read_text(encoding="utf-8").strip()
+    except OSError:
+        tok = ""
+    if len(tok) < 32:
+        tok = secrets.token_hex(24)
+        try:
+            path.write_text(tok, encoding="utf-8")
+        except OSError:
+            pass                                    # 写不进去就只在本次运行里有效
+    return tok
+
+
+WORKER_TOKEN = _load_worker_token()
+
+
 def http_json(url: str, data=None, timeout: float = 5, method=None):
     body = None if data is None else json.dumps(data).encode("utf-8")
     if body is None and method == "POST":
         body = b""
+    headers = {"Content-Type": "application/json"}
+    if url.startswith("http://127.0.0.1:") and not url.startswith(AIVIS_URL):
+        headers["X-Shengfang-Token"] = WORKER_TOKEN
     req = urllib.request.Request(url, data=body, method=method or ("POST" if body is not None else "GET"),
-                                 headers={"Content-Type": "application/json"})
+                                 headers=headers)
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return json.loads(r.read().decode("utf-8"))
 
 
-def load_history() -> list:
-    if HISTORY.exists():
+# ---------- 数据文件 ----------
+# 以前一律 write_text 直接覆盖、读到坏文件就当空列表。两件事凑在一起很危险：
+# 写到一半崩溃留下半个文件，下次读出来是空列表，再写一次就把整份历史、
+# 克隆音色清单覆盖没了，而且全程没有任何提示。
+
+def read_json_list(path: Path) -> list:
+    if not path.exists():
+        return []
+    text = path.read_text(encoding="utf-8")      # 读不了（被占用等）就让它报错，绝不当成空的
+    try:
+        data = json.loads(text)
+        if not isinstance(data, list):           # 合法 JSON 但不是列表（比如手改坏了）同样不能悄悄覆盖
+            raise ValueError("不是列表")
+    except ValueError:
+        bak = path.with_name(f"{path.name}.corrupt-{time.strftime('%Y%m%d-%H%M%S')}")
         try:
-            return json.loads(HISTORY.read_text(encoding="utf-8"))
-        except json.JSONDecodeError:
-            return []
-    return []
+            os.replace(path, bak)
+            print(f"{path.name} 已损坏，原文件改名保存为 {bak.name}，从空列表重新开始", flush=True)
+        except OSError:
+            raise HTTPException(500, f"{path.name} 已损坏，而且没法备份它；请手动检查这个文件")
+        return []
+    return data
+
+
+def write_json(path: Path, data) -> None:
+    """先写临时文件再整体替换：中途崩溃也只会留下旧文件，不会留下半个新文件。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    for attempt in range(5):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:                  # Windows 上杀毒或预览偶尔会短暂占住目标文件
+            if attempt == 4:
+                raise
+            time.sleep(0.2)
+
+
+def load_history() -> list:
+    return read_json_list(HISTORY)
 
 
 def add_history(items: list) -> None:
-    OUT.mkdir(exist_ok=True)
     with _lock:
-        HISTORY.write_text(json.dumps(items + load_history(), ensure_ascii=False, indent=1), encoding="utf-8")
+        write_json(HISTORY, items + load_history())
 
 
 def split_sentences(text: str, limit: int = 300) -> list:
@@ -238,16 +327,36 @@ def kokoro_voice(voice: str):
 
 def load_clones() -> list:
     """克隆音色：[{"id","name","engine","file","ref_text"}, ...]"""
-    if CLONES.exists():
-        try:
-            return json.loads(CLONES.read_text(encoding="utf-8"))
-        except json.JSONDecodeError:
-            return []
-    return []
+    return read_json_list(CLONES)
 
 
 def save_clones(items: list) -> None:
-    CLONES.write_text(json.dumps(items, ensure_ascii=False, indent=1), encoding="utf-8")
+    write_json(CLONES, items)
+
+
+def longest_clip(paths: list) -> str:
+    def dur(p):
+        try:
+            return sf.info(p).duration
+        except Exception:
+            return 0.0
+    return max(paths, key=dur)
+
+
+def guess_lang(text: str) -> str:
+    """按文字稿的字符猜参考音频的语言。CosyVoice 靠它决定走零样本还是跨语种：
+    拿日语参考配日语文字稿去读中文时若走零样本，模型会跑飞，十几分钟出不来一句。
+    没有文字稿返回空串（CosyVoice 本来就走跨语种）；有文字稿却猜不出，返回 "und"，
+    它和任何目标语言都不相等，同样走跨语种——最多像得少一点，不会卡住。"""
+    if re.search(r"[\u3040-\u30ff]", text):
+        return "ja"
+    if re.search(r"[\uac00-\ud7af]", text):
+        return "ko"
+    if re.search(r"[\u4e00-\u9fff]", text):
+        return "zh"
+    if re.search(r"[A-Za-z]", text):
+        return "en"
+    return "und" if text.strip() else ""
 
 
 def clone_files(c: dict) -> list:
@@ -268,12 +377,7 @@ def find_clone(voice: str):
 
 
 def load_mixes() -> list:
-    if MIXES.exists():
-        try:
-            return json.loads(MIXES.read_text(encoding="utf-8"))
-        except json.JSONDecodeError:
-            return []
-    return []
+    return read_json_list(MIXES)
 
 
 def ja_g2p():
@@ -286,12 +390,7 @@ def ja_g2p():
 
 def load_dict() -> list:
     """读音词典：[{"word": "降り", "reading": "おり"}, ...]"""
-    if DICT.exists():
-        try:
-            return json.loads(DICT.read_text(encoding="utf-8"))
-        except json.JSONDecodeError:
-            return []
-    return []
+    return read_json_list(DICT)
 
 
 def apply_dict(text: str) -> str:
@@ -476,23 +575,69 @@ def looks_online() -> bool:
     return ok
 
 
+def _port_open(port: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.settimeout(0.3)
+        return s.connect_ex(("127.0.0.1", port)) == 0
+
+
+def worker_stop(name: str) -> None:
+    """停掉一个引擎，不管它是不是这次启动的。
+
+    以前只停 _procs 里的——也就是本次运行亲手启动的。程序重启后被"收养"的
+    上一轮引擎不在里面，切换引擎时不会被停掉，两个引擎同时占着显存，8 GB 的卡
+    直接生成失败。收养来的进程不是本进程的子进程，所以请它自己退出（带令牌的
+    /shutdown），老版本留下、不认 /shutdown 的，再按 pid 文件收掉。"""
+    proc = _procs.pop(name, None)                 # 主动关掉的不算"意外退出"
+    if proc is not None and proc.poll() is None:
+        proc.terminate()
+    port = WORKERS[name]["port"]
+    if _port_open(port):
+        try:
+            http_json(worker_url(name) + "/shutdown", data={}, timeout=3)
+        except Exception:
+            pass
+    for _ in range(50):                           # 等显存真正放出来，最多 10 秒
+        if not _port_open(port):
+            break
+        time.sleep(0.2)
+    else:
+        reap_stale_workers([name])
+    try:
+        (OUT / f"{name}.pid").unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+# 启动引擎必须串行。不加锁时两个请求（对轨页生成的同时在引擎页点了启动、开了两个窗口）
+# 会各起一个进程：一个抢到端口，另一个绑不上端口退出，而 _procs 里记下的偏偏是退出的那个，
+# 真正在跑的反而没人管，关掉声坊后还留在后台占着显存。
+_start_lock = threading.Lock()
+
+
 def worker_start(name: str) -> None:
     """启动一个引擎。显存有限，所以同一时间只保留一个后台引擎，其他的先停掉。"""
-    for other, proc in list(_procs.items()):
-        if other != name:
-            if proc.poll() is None:
-                proc.terminate()
-            del _procs[other]  # 主动关掉的不算“意外退出”
+    with _start_lock:
+        _worker_start_locked(name)
+
+
+def _worker_start_locked(name: str) -> None:
+    for other in WORKERS:
+        if other != name and (other in _procs or _port_open(WORKERS[other]["port"])):
+            worker_stop(other)
     proc = _procs.get(name)
     if proc is not None and proc.poll() is None:
         return
+    if _port_open(WORKERS[name]["port"]):
+        return          # 端口上已经有这个引擎（上一轮留下的），直接沿用，再起一个只会绑不上端口
     w = WORKERS[name]
     OUT.mkdir(exist_ok=True)
     log = open(OUT / f"{name}_worker.log", "a", encoding="utf-8")  # 追加，方便回看历史
     argv = [str(w["python"])] + list(w["cmd"])
     if w.get("std_args", True):
         argv += ["--out-dir", str(OUT), "--port", str(w["port"])]
-    env = dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
+    env = dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1",
+               SHENGFANG_WORKER_TOKEN=WORKER_TOKEN)
     if not looks_online():
         env.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", HF_DATASETS_OFFLINE="1")
         print(f"检测到离线，{name} 将只用本地已下载的模型", flush=True)
@@ -510,16 +655,23 @@ def worker_start(name: str) -> None:
 
 @atexit.register
 def _stop_workers():
-    for name, proc in _procs.items():
+    for name, proc in list(_procs.items()):
         if proc.poll() is None:
             proc.terminate()
         try:
             (OUT / f"{name}.pid").unlink(missing_ok=True)
         except OSError:
             pass
+    # 收养来的引擎（上一轮留下的）不是本进程的子进程，terminate 管不到，请它自己退出
+    for name in WORKERS:
+        if name not in _procs and _port_open(WORKERS[name]["port"]):
+            try:
+                http_json(worker_url(name) + "/shutdown", data={}, timeout=2)
+            except Exception:
+                pass
 
 
-def reap_stale_workers() -> list:
+def reap_stale_workers(names=None) -> list:
     """收掉上次没能正常退出时留下的 worker。
 
     只认 pid 文件里记下的进程，而且动手前核对进程名确实是 python——
@@ -527,7 +679,7 @@ def reap_stale_workers() -> list:
     而 pid 是会被系统回收再分配给别人的。
     """
     reaped = []
-    for name in WORKERS:
+    for name in (names or WORKERS):
         f = OUT / f"{name}.pid"
         if not f.exists():
             continue
@@ -626,33 +778,35 @@ def voices():
         vs += [{"id": "cap:" + k, "name": zh, "gender": "预置描述", "sex": sex} for k, sex, zh, _, _ in VOICE_PRESETS]
         result.append({"code": "ja-irodori", "label": "日本語 · Irodori", "engine": "irodori", "voices": vs,
                        "instruct": "声音描述 / 补充（用日语写；选了预置音色时可留空）", "placeholder": "例：落ち着いた、近い距離感の女性話者。親しい相手にくだけた雰囲気で話している。"})
+    # CosyVoice 和 Chatterbox 不依赖 Qwen：以前这两段写在「装了 Qwen」的判断里面，
+    # 只装了英语或中文引擎的人在界面上根本看不到它们。
+    cv = worker_status("cosyvoice")
+    if cv["installed"]:
+        cv_voices = [{"id": "ref:" + c["id"], "name": c["name"], "gender": "我克隆的音色",
+                      "sex": None, "cloned": True}
+                     for c in load_clones() if c["engine"] == "cosyvoice"]
+        # CosyVoice 是零样本模型，本身没有内置音色，但仓库自带一段中文参考
+        # 音频，已经接成默认音色，所以装好就能直接生成。
+        # （之前这里写"还没有音色，先克隆一个"，是接上默认参考之前的旧话。）
+        cv_voices.append({"id": "default", "name": "自带示例音色",
+                          "gender": "中文女声 · 装好就能用", "sex": "f"})
+        result.append({"code": "zh-cosyvoice", "label": "中文 · CosyVoice 3",
+                       "engine": "cosyvoice", "voices": cv_voices,
+                       "instruct": "语气指示（可留空）", "placeholder": "例：用四川话，语速稍快"})
+    cb = worker_status("chatterbox")
+    if cb["installed"]:
+        cb_voices = [{"id": "ref:" + c["id"], "name": c["name"], "gender": "我克隆的音色",
+                      "sex": None, "cloned": True}
+                     for c in load_clones() if c["engine"] == "chatterbox"]
+        cb_voices.append({"id": "default", "name": "默认音色", "gender": "内置", "sex": None})
+        result.append({"code": "en-chatterbox", "label": "English · Chatterbox",
+                       "engine": "chatterbox", "voices": cb_voices,
+                       "instruct": "", "placeholder": ""})
     if worker_status("qwen")["installed"]:
         design = [{"id": "ref:" + c["id"], "name": c["name"], "gender": "我克隆的音色", "sex": None, "cloned": True}
                   for c in load_clones() if c["engine"] == "qwen"]
         design += [{"id": "design", "name": "自己描述声音", "gender": "只用下面的描述", "sex": None}]
         design += [{"id": "design:" + k, "name": zh, "gender": "预置描述", "sex": sex} for k, sex, zh, _, _ in VOICE_PRESETS]
-        cv = worker_status("cosyvoice")
-        if cv["installed"]:
-            cv_voices = [{"id": "ref:" + c["id"], "name": c["name"], "gender": "我克隆的音色",
-                          "sex": None, "cloned": True}
-                         for c in load_clones() if c["engine"] == "cosyvoice"]
-            # CosyVoice 是零样本模型，本身没有内置音色，但仓库自带一段中文参考
-            # 音频，已经接成默认音色，所以装好就能直接生成。
-            # （之前这里写"还没有音色，先克隆一个"，是接上默认参考之前的旧话。）
-            cv_voices.append({"id": "default", "name": "自带示例音色",
-                              "gender": "中文女声 · 装好就能用", "sex": "f"})
-            result.append({"code": "zh-cosyvoice", "label": "中文 · CosyVoice 3",
-                           "engine": "cosyvoice", "voices": cv_voices,
-                           "instruct": "语气指示（可留空）", "placeholder": "例：用四川话，语速稍快"})
-        cb = worker_status("chatterbox")
-        if cb["installed"]:
-            cb_voices = [{"id": "ref:" + c["id"], "name": c["name"], "gender": "我克隆的音色",
-                          "sex": None, "cloned": True}
-                         for c in load_clones() if c["engine"] == "chatterbox"]
-            cb_voices.append({"id": "default", "name": "默认音色", "gender": "内置", "sex": None})
-            result.append({"code": "en-chatterbox", "label": "English · Chatterbox",
-                           "engine": "chatterbox", "voices": cb_voices,
-                           "instruct": "", "placeholder": ""})
         for code, label, native in (("ja-qwen", "日本語 · Qwen3", "ja"), ("en-qwen", "English · Qwen3", "en"),
                                     ("zh-qwen", "中文 · Qwen3", "zh"), ("ko-qwen", "한국어 · Qwen3", "ko"),
                                     ("fr-qwen", "Français · Qwen3", "fr"), ("es-qwen", "Español · Qwen3", "es"),
@@ -706,14 +860,11 @@ def tts(req: TTSRequest):
 # 所以每次生成都记下种子，听到满意的那条就存成角色，之后这个角色说什么都是同一个人。
 
 def load_characters() -> list:
-    try:
-        return json.loads(CHARACTERS.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return []
+    return read_json_list(CHARACTERS)
 
 
 def save_characters(items: list) -> None:
-    CHARACTERS.write_text(json.dumps(items, ensure_ascii=False, indent=1), encoding="utf-8")
+    write_json(CHARACTERS, items)
 
 
 def find_character(cid: str):
@@ -744,20 +895,21 @@ def put_character(req: CharacterRequest):
     name = req.name.strip()
     if not name:
         raise HTTPException(400, "角色得有名字")
-    items = load_characters()
     data = req.model_dump()
     data["name"] = name
     data["id"] = req.id or uuid.uuid4().hex[:10]
     data["created"] = time.strftime("%Y-%m-%d %H:%M")
-    items = [c for c in items if c["id"] != data["id"]]
-    items.insert(0, data)
-    save_characters(items[:200])
+    with _lock:
+        items = [c for c in load_characters() if c["id"] != data["id"]]
+        items.insert(0, data)
+        save_characters(items[:200])
     return data
 
 
 @app.delete("/api/characters/{cid}")
 def drop_character(cid: str):
-    save_characters([c for c in load_characters() if c["id"] != cid])
+    with _lock:
+        save_characters([c for c in load_characters() if c["id"] != cid])
     return {"ok": True}
 
 
@@ -787,8 +939,11 @@ def generate_one(req: TTSRequest) -> dict:
             raise HTTPException(409, st["error"] or f"{st['title']} 还没加载好")
         if clone:
             paths = [str((REFS / f).resolve()) for f in clone_files(clone)]
-            # Irodori 用整组 ref_wavs；Qwen 的 ref_audio 只收单个，取第一段
-            payload_ref = {"ref_wavs": paths, "ref_wav": paths[0], "ref_text": clone.get("ref_text") or ""}
+            ref_text = clone.get("ref_text") or ""
+            # Irodori 用整组 ref_wavs；Qwen、Chatterbox、CosyVoice 只收单个——
+            # 取最长的一段，而不是第一段（第一段可能只有一两秒）。
+            payload_ref = {"ref_wavs": paths, "ref_wav": longest_clip(paths), "ref_text": ref_text,
+                           "ref_lang": guess_lang(ref_text)}
             voice = "clone"
         else:
             payload_ref = {}
@@ -805,7 +960,15 @@ def generate_one(req: TTSRequest) -> dict:
         try:
             r = http_json(worker_url(engine), data=payload, timeout=7200)
         except urllib.error.HTTPError as e:
-            raise HTTPException(502, json.loads(e.read().decode("utf-8")).get("error", "生成失败"))
+            if e.code == 403:
+                # 令牌对不上：多半是令牌文件被删过，而上一轮的引擎还开着。停掉它，下次生成会用新令牌重新拉起。
+                worker_stop(engine)
+                raise HTTPException(409, f"{WORKERS[engine]['title']} 是上一次运行留下的，已经停掉了，请再点一次生成")
+            try:
+                msg = json.loads(e.read().decode("utf-8")).get("error", "生成失败")
+            except ValueError:
+                msg = f"生成失败（{e.code}）"
+            raise HTTPException(502, msg)
         item = {
             "id": r["file"].rsplit("-", 1)[1][:-4], "kind": "tts", "file": r["file"], "text": text,
             "seed": seed, "character": character["name"] if character else "",
@@ -958,13 +1121,13 @@ def music(req: MusicRequest):
 # 不然它会一直等一个永远不会来的回车。
 
 SETUP_NOTES = {
-    "cosyvoice": "CosyVoice 3，中文主力（阿里通义，Apache 2.0）。中文字错率 0.81%，带 18 种方言，"
+    "cosyvoice": "CosyVoice 3，中文主力（阿里通义，Apache 2.0）。官方公布的中文字错率 0.81%，带 18 种方言，"
                  "语气指示里可以写「用四川话」「语速稍快」这类要求。\n"
                  "它和其他引擎的区别：没有内置音色，声音完全由一段参考音频决定。"
                  "本程序已经接好仓库自带的一段中文女声，所以装完就能直接生成；"
                  "要做自己的角色，到克隆页上传 5–10 秒干净录音，存成角色之后"
                  "同一个角色每次都是同一个声音。",
-    "chatterbox": "Chatterbox，英语主力（Resemble AI，MIT）。盲测里胜过 ElevenLabs，"
+    "chatterbox": "Chatterbox，英语主力（Resemble AI，MIT）。官方盲测里胜过 ElevenLabs，"
                   "5–10 秒录音就能克隆。输出带听不见的 PerTh 水印，用来标明这是 AI 生成的。",
     "qwen": "Qwen3-TTS（阿里，Apache 2.0）。负责韩语、法语、西班牙语、意大利语，"
             "中日英也能兜底。有预设音色，也能用文字描述声音。每个模型约 4.2 GB。",
@@ -1075,7 +1238,7 @@ def clone_add(req: CloneRequest):
     name = req.name.strip()
     if not name:
         raise HTTPException(400, "请给这个音色起个名字")
-    if req.engine not in ("irodori", "qwen"):
+    if req.engine not in ("irodori", "qwen", "chatterbox", "cosyvoice"):
         raise HTTPException(400, "这个引擎不支持克隆")
     if not req.clips:
         raise HTTPException(400, "请先选择录音文件")
@@ -1157,7 +1320,7 @@ def mix_add(req: MixRequest):
     item = {"id": mix_id(req.a, req.b, req.ratio), "name": name[:30], "lang": req.lang, "sex": req.a[1]}
     with _lock:
         items = [m for m in load_mixes() if not (m["id"] == item["id"] and m["lang"] == item["lang"])] + [item]
-        MIXES.write_text(json.dumps(items, ensure_ascii=False, indent=1), encoding="utf-8")
+        write_json(MIXES, items)
     return item
 
 
@@ -1165,7 +1328,7 @@ def mix_add(req: MixRequest):
 def mix_delete(id: str, lang: str):
     with _lock:
         items = [m for m in load_mixes() if not (m["id"] == id and m["lang"] == lang)]
-        MIXES.write_text(json.dumps(items, ensure_ascii=False, indent=1), encoding="utf-8")
+        write_json(MIXES, items)
     return {"ok": True}
 
 
@@ -1191,7 +1354,7 @@ def dict_add(entry: DictEntry):
         raise HTTPException(400, "读音只能用平假名或片假名")
     with _lock:
         items = [e for e in load_dict() if e["word"] != word] + [{"word": word, "reading": rd}]
-        DICT.write_text(json.dumps(items, ensure_ascii=False, indent=1), encoding="utf-8")
+        write_json(DICT, items)
     return items
 
 
@@ -1199,7 +1362,7 @@ def dict_add(entry: DictEntry):
 def dict_delete(word: str):
     with _lock:
         items = [e for e in load_dict() if e["word"] != word]
-        DICT.write_text(json.dumps(items, ensure_ascii=False, indent=1), encoding="utf-8")
+        write_json(DICT, items)
     return items
 
 
@@ -1215,7 +1378,7 @@ def delete(item_id: str):
         for i in items:
             if i["id"] == item_id:
                 (OUT / i["file"]).unlink(missing_ok=True)
-        HISTORY.write_text(json.dumps([i for i in items if i["id"] != item_id], ensure_ascii=False, indent=1), encoding="utf-8")
+        write_json(HISTORY, [i for i in items if i["id"] != item_id])
     return {"ok": True}
 
 
