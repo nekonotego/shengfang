@@ -13,6 +13,7 @@ use**; non-commercial weights are excluded even when they score better.
 | [Chatterbox](https://huggingface.co/ResembleAI/chatterbox) (Resemble AI) | **英语主力**：官方盲测胜过 ElevenLabs | MIT | MIT |
 | [Fun-CosyVoice3-0.5B](https://github.com/FunAudioLLM/CosyVoice) (阿里通义) | **中文主力**：官方公布字错率 0.81%，18 种方言 | Apache-2.0 | Apache-2.0 |
 | [Qwen3-TTS](https://github.com/QwenLM/Qwen3-TTS) | 多语言通用：韩/法/西/意等 | Apache-2.0 | Apache-2.0 |
+| [faster-qwen3-tts](https://github.com/andimarafioti/faster-qwen3-tts) | 给 Qwen3-TTS 提速（CUDA Graphs，约 11 倍） | — | MIT |
 | [Kokoro v1.0 (ONNX)](https://huggingface.co/hexgrad/Kokoro-82M) | 快速预览（82M，CPU 也能跑） | Apache-2.0 | Apache-2.0 |
 | [AivisSpeech](https://aivis-project.com/) | 日语（需单独安装该应用） | 见其官网 | — |
 | [pywebview](https://pywebview.flowrl.com/) | 桌面窗口 | BSD-3-Clause | BSD-3-Clause |

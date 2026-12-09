@@ -441,6 +441,7 @@ h1{font-size:22px;font-weight:600;letter-spacing:.5px}
     <h1>引擎</h1>
     <p class="note">每个引擎都是单独下载的，按需要装就行。显存有限，同一时间只有一个引擎留在后台，切换时另一个会自动关掉。</p>
     <div id="engList"></div>
+    <p class="note"><b>音效和音乐生成：即将推出。</b>正在挑选许可允许商用的模型，接好之后会出现在这里。</p>
     <p id="engMsg" class="msg" role="status"></p>
   </section>
 
@@ -660,9 +661,8 @@ function renderChars() {
 }
 
 /* ---------- 对轨（视频 + 时间轴） ---------- */
-/* 音效引擎已移除（许可不允许商用），但轨道留着：以前生成的、
-   或你自己录的音效素材照样能摆上来 */
-const TRACKS = [{ id: "voice", name: "对白" }, { id: "sfx", name: "音效" }, { id: "music", name: "音乐" }];
+/* 音效和音乐引擎暂时没有（旧的许可不允许商用，已移除），轨道先留着，标上「即将推出」 */
+const TRACKS = [{ id: "voice", name: "对白" }, { id: "sfx", name: "音效 · 即将推出" }, { id: "music", name: "音乐 · 即将推出" }];
 const stage = { clips: [], px: 80, video: null, ctx: null, buf: {}, srcs: [],
                 playing: false, raf: 0, seq: 1, t0: 0, at0: 0, sel: null, ffmpeg: false, lib: [], peaks: {}, filter: "all" };
 
