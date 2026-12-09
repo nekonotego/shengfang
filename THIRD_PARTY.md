@@ -10,8 +10,8 @@ use**; non-commercial weights are excluded even when they score better.
 | 引擎 Engine | 用途 Use | 权重许可 Weights | 代码 Code |
 |---|---|---|---|
 | [Irodori-TTS v4.1-Small](https://huggingface.co/Aratako/Irodori-TTS-v4.1-Small) | **日语主力**：表情、叹气、笑声 | MIT（另有伦理限制，见下） | MIT |
-| [Chatterbox](https://huggingface.co/ResembleAI/chatterbox) (Resemble AI) | **英语主力**：盲测胜过 ElevenLabs | MIT | MIT |
-| [Fun-CosyVoice3-0.5B](https://github.com/FunAudioLLM/CosyVoice) (阿里通义) | **中文主力**：字错率 0.81%，18 种方言 | Apache-2.0 | Apache-2.0 |
+| [Chatterbox](https://huggingface.co/ResembleAI/chatterbox) (Resemble AI) | **英语主力**：官方盲测胜过 ElevenLabs | MIT | MIT |
+| [Fun-CosyVoice3-0.5B](https://github.com/FunAudioLLM/CosyVoice) (阿里通义) | **中文主力**：官方公布字错率 0.81%，18 种方言 | Apache-2.0 | Apache-2.0 |
 | [Qwen3-TTS](https://github.com/QwenLM/Qwen3-TTS) | 多语言通用：韩/法/西/意等 | Apache-2.0 | Apache-2.0 |
 | [Kokoro v1.0 (ONNX)](https://huggingface.co/hexgrad/Kokoro-82M) | 快速预览（82M，CPU 也能跑） | Apache-2.0 | Apache-2.0 |
 | [AivisSpeech](https://aivis-project.com/) | 日语（需单独安装该应用） | 见其官网 | — |

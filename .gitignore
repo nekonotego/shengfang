@@ -75,3 +75,10 @@ README.old.md
 Thumbs.db
 .idea/
 .vscode/
+
+# ---- 运行时生成 ----
+# 主程序和引擎进程之间的令牌，每台机器自己生成，不能外传
+.worker_token
+# 安全写入用的临时文件，以及读到损坏时留下的备份
+*.tmp
+*.corrupt-*

@@ -101,8 +101,8 @@ the app while an engine downloads.
 | | |
 |---|---|
 | Irodori-TTS | Japanese — the one worth having |
-| Chatterbox | English — MIT, beats ElevenLabs in blind tests |
-| CosyVoice 3 | Chinese — 0.81% CER, 18 dialects |
+| Chatterbox | English — MIT; Resemble AI reports it beat ElevenLabs in their blind tests |
+| CosyVoice 3 | Chinese — Alibaba reports 0.81% CER; 18 dialects |
 | Qwen3-TTS | Korean, French, Spanish, Italian — and a fallback for zh/ja/en |
 
 The equivalent scripts (`setup_irodori.bat`, `setup_chatterbox.bat`,
@@ -243,6 +243,14 @@ Nothing is uploaded. Models are downloaded once from Hugging Face during setup a
 offline. Your reference recordings (`refs/`), cloned voices and user dictionary stay on disk
 and are excluded from git by `.gitignore` — check it before you push a fork.
 
+**Other web pages cannot drive it.** The backend listens on 127.0.0.1 only, but that alone does
+not stop a page you have open in your browser from sending requests to it. So the backend also
+rejects any request whose `Host` is not a local name (which defeats DNS rebinding), any request
+from another site's `Origin`, and any state-changing request without the `X-Shengfang` header
+that only its own page sends. The engine processes behind it accept work only from the backend,
+with a per-machine token kept in `.worker_token`. `attack_test.py` checks all of this, along with
+path traversal and malformed input — run it after changing anything that handles requests.
+
 ## Licence
 
 The application code is MIT — see [LICENSE](LICENSE).
@@ -270,8 +278,8 @@ non-commercial models were left out, are in [THIRD_PARTY.md](THIRD_PARTY.md).
 | | 引擎 | 许可 | 特点 |
 |---|---|---|---|
 | 日语 | Irodori-TTS v4.1 | MIT | 表情丰富，能做笑声叹气 |
-| 英语 | Chatterbox | MIT | 盲测胜过 ElevenLabs，几秒录音就能克隆 |
-| 中文 | CosyVoice 3 | Apache-2.0 | 字错率 0.81%，18 种方言 |
+| 英语 | Chatterbox | MIT | 官方盲测胜过 ElevenLabs，几秒录音就能克隆 |
+| 中文 | CosyVoice 3 | Apache-2.0 | 官方公布字错率 0.81%，18 种方言 |
 | 韩/法/西/意 | Qwen3-TTS | Apache-2.0 | 22 个预设音色，中日英也能兜底 |
 
 另外带一个 Kokoro 用来快速预览时序，它不像真人——其他几个就是为这个加的。
@@ -313,6 +321,8 @@ non-commercial models were left out, are in [THIRD_PARTY.md](THIRD_PARTY.md).
 **快捷键**（对轨页）：空格播放/暂停、Home 回开头、Delete 删除选中片段、方向键微调 0.1 秒
 （按住 Shift 是 1 秒）。
 
+**安全**：后台只监听本机，而且只接受声坊自己窗口发来的请求——你浏览器里开着的其他网页，包括用 DNS 重绑定伪装成本机的网页，都没法借你的浏览器操作它、读取你的克隆音色。改过处理请求的代码之后，跑一遍 `attack_test.py`。
+
 **商用**：本程序 MIT，四个引擎的许可都允许商用。Chatterbox 的输出带听不见的 PerTh 水印，
 用来标明这是 AI 生成的。声音克隆请只用在你有权使用的声音上。
 
@@ -333,8 +343,8 @@ non-commercial models were left out, are in [THIRD_PARTY.md](THIRD_PARTY.md).
 | | エンジン | ライセンス | 特徴 |
 |---|---|---|---|
 | 日本語 | Irodori-TTS v4.1 | MIT | 表情豊かで、笑いやため息も出せる |
-| 英語 | Chatterbox | MIT | ブラインド評価で ElevenLabs を上回る。数秒の録音で複製 |
-| 中国語 | CosyVoice 3 | Apache-2.0 | 文字誤り率 0.81%、方言 18 種 |
+| 英語 | Chatterbox | MIT | 開発元のブラインド評価で ElevenLabs を上回る。数秒の録音で複製 |
+| 中国語 | CosyVoice 3 | Apache-2.0 | 公式発表の文字誤り率 0.81%、方言 18 種 |
 | 韓・仏・西・伊 | Qwen3-TTS | Apache-2.0 | プリセット音声 22 種。中日英にも使える |
 
 ほかにタイミング確認用の Kokoro も入っていますが、人の声には聞こえません。
@@ -389,6 +399,8 @@ Windows を再インストールしないと戻せません。さらに注意点
 
 **ショートカット**（タイムライン）：スペースで再生／一時停止、Home で先頭へ、
 Delete で選択クリップを削除、矢印キーで 0.1 秒単位の微調整（Shift を押しながらで 1 秒）。
+
+**安全**：バックエンドは自分のマシンからの接続だけを受け付け、さらに声坊自身の画面から送られたリクエストしか処理しません。ブラウザで開いている他のページ（DNS リバインディングでローカルを装うものも含む）から操作されたり、クローンした声を読み取られたりすることはありません。リクエスト処理を変更したら `attack_test.py` を実行してください。
 
 **商用利用**：本ソフトは MIT ライセンスで、四つのエンジンはいずれも商用利用が
 認められたライセンスです。Chatterbox の出力には AI 生成であることを示す聞こえない

@@ -1,11 +1,17 @@
+# 版本锁在开发机上实际验证过的组合（Python 3.12，2026-12）。
+# 以前不锁，新用户第一次启动会装上当天的最新版，哪天某个库改了接口就直接起不来。
+# 升级时整体换一组、在干净环境里跑过 check_ui.py 和 attack_test.py 再提交。
 kokoro-onnx==0.6.1
 misaki==0.7.4
-fugashi
-jaconv
-mojimoji
-unidic-lite
-soundfile
-numpy
-fastapi
-uvicorn
-pywebview>=5.0
+fugashi==1.5.2
+jaconv==0.5.0
+mojimoji==0.0.13
+unidic-lite==1.0.8
+soundfile==0.14.0
+numpy==2.5.5
+onnxruntime==1.32.0
+fastapi==0.165.0
+starlette==1.10.0
+pydantic==2.14.4
+uvicorn==0.54.0
+pywebview==6.2.1

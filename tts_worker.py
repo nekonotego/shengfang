@@ -17,6 +17,7 @@ import re
 import sys
 import threading
 import time
+import hmac
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -38,6 +39,7 @@ for _stream in (sys.stdout, sys.stderr):
         pass
 
 OUT = os.path.abspath(args.out_dir)
+TOKEN = os.environ.get("SHENGFANG_WORKER_TOKEN", "")   # 主程序启动时给；手动单独运行时为空，只做来源校验
 STATE = {"engine": args.engine, "ready": False, "error": None, "device": None, "speakers": [],
          "load_seconds": None, "last_took": None, "note": ""}
 LOCK = threading.Lock()
@@ -631,10 +633,33 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionError):
             pass
 
+    def _local(self):
+        """Host 必须是本机名字、不能带 Origin：浏览器里的网页（包括 DNS 重绑定过来的）一律不收。"""
+        host = (self.headers.get("Host") or "").strip().lower()
+        host = host[1:host.find("]")] if host.startswith("[") and "]" in host else host.rsplit(":", 1)[0]
+        return host in ("127.0.0.1", "localhost", "::1") and self.headers.get("Origin") is None
+
+    def _authorized(self):
+        """会生成、会退出的请求还要带主程序给的令牌，并且声明是 JSON——
+        以前不管请求格式拿到就当 JSON 解析，网页用 text/plain 就能绕过浏览器预检直接驱动引擎。"""
+        if not self._local():
+            return False
+        if not (self.headers.get("Content-Type") or "").lower().startswith("application/json"):
+            return False
+        return not TOKEN or hmac.compare_digest(self.headers.get("X-Shengfang-Token", ""), TOKEN)
+
     def do_GET(self):
+        if not self._local():
+            return self._send(403, {"error": "只接受本机访问"})
         self._send(200, STATE)
 
     def do_POST(self):
+        if not self._authorized():
+            return self._send(403, {"error": "拒绝：缺少令牌或来源不对"})
+        if self.path.rstrip("/") == "/shutdown":
+            self._send(200, {"ok": True})
+            threading.Timer(0.2, lambda: os._exit(0)).start()
+            return
         if not STATE["ready"]:
             return self._send(503, {"error": STATE["error"] or "模型还在加载"})
         try:
