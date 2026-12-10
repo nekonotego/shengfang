@@ -1,5 +1,8 @@
 #!/bin/bash
-# 声坊启动脚本（macOS）。双击运行；第一次会自动安装环境并下载模型（约 350 MB）。
+# 声坊启动脚本（macOS）——不受支持，只留作参考。
+# 声坊只支持 Windows：四个语音引擎都需要 NVIDIA 的 CUDA，这个脚本从没在现在的引擎上测过。
+# Not supported: Shengfang is Windows-only. Kept for reference; untested with the current engines.
+echo "Shengfang only supports Windows. This macOS launcher is unsupported and untested." >&2
 set -e
 cd "$(dirname "$0")"
 
