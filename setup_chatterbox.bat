@@ -8,24 +8,21 @@ if errorlevel 1 (
 where uv >nul 2>nul
 if errorlevel 1 goto :fail
 
-set "TORCH_INDEX=https://download.pytorch.org/whl/cpu"
-where nvidia-smi >nul 2>nul
-if not errorlevel 1 set "TORCH_INDEX=https://download.pytorch.org/whl/cu128"
-
+call "%~dp0_gpusel.bat"
 call "%~dp0_pysel.bat"
-call "%~dp0_pyneed.bat" 3.10
+call "%~dp0_pyneed.bat" %SF_PY%
 if errorlevel 1 exit /b 1
 
 if not exist ".venv-chatterbox\Scripts\python.exe" (
-  uv venv --python 3.10 .venv-chatterbox
+  uv venv --python %SF_PY% .venv-chatterbox
   if errorlevel 1 goto :fail
 )
 rem chatterbox-tts pins torch==2.6.0, whose CUDA builds have no sm_120 kernels.
-rem Install it first, then put torch 2.10.0 back on top. Same Python and torch
+rem Install it first, then put the chosen torch back on top. Same Python and torch
 rem as the other engines, so uv hardlinks instead of downloading again.
 uv pip install --python ".venv-chatterbox\Scripts\python.exe" chatterbox-tts==0.1.7
 if errorlevel 1 goto :fail
-uv pip install --python ".venv-chatterbox\Scripts\python.exe" torch==2.10.0 torchaudio==2.10.0 --index-url %TORCH_INDEX%
+call "%~dp0_torch.bat" ".venv-chatterbox\Scripts\python.exe"
 if errorlevel 1 goto :fail
 rem perth (the watermark) imports pkg_resources, which setuptools 81 removed.
 rem Without it the watermarker silently becomes None.

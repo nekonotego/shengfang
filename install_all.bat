@@ -20,9 +20,10 @@ echo.
 echo [1/8] Checking this PC ...
 echo ==== STEP 1 environment >> "%LOG%"
 nvidia-smi >> "%LOG%" 2>&1
-if errorlevel 1 (set "GPU=cpu") else (set "GPU=cu128")
-echo ---- gpu mode: %GPU% >> "%LOG%"
-echo       GPU mode: %GPU%
+powershell -NoProfile -Command "(Get-CimInstance Win32_VideoController).Name" >> "%LOG%" 2>&1
+call "%~dp0_gpusel.bat" >> "%LOG%" 2>&1
+echo ---- gpu: %SF_GPU% python: %SF_PY% torch: %SF_TORCH% >> "%LOG%"
+echo       GPU: %SF_GPU%
 where uv >> "%LOG%" 2>&1
 where git >> "%LOG%" 2>&1
 where curl >> "%LOG%" 2>&1
@@ -73,35 +74,28 @@ dir models >> "%LOG%" 2>&1
 
 echo [7/8] Installing Irodori-TTS (Japanese) - this is the long one ...
 echo ==== STEP 7 irodori >> "%LOG%"
-if not exist "irodori\infer.py" git clone https://github.com/Aratako/Irodori-TTS irodori >> "%LOG%" 2>&1
-if exist "irodori\infer.py" (
-  pushd irodori
-  git fetch --quiet origin >> "%LOG%" 2>&1
-  git checkout --quiet 382205679ebc32295b7d1bfb329327d04c8f4eed >> "%LOG%" 2>&1
-  echo ---- irodori checkout exit=%ERRORLEVEL% >> "%LOG%"
-  uv sync --extra %GPU% >> "%LOG%" 2>&1
-  echo ---- irodori uv sync exit=%ERRORLEVEL% >> "%LOG%"
-  popd
-) else (
-  echo ---- irodori clone FAILED >> "%LOG%"
-)
+call "%~dp0setup_irodori.bat" < nul >> "%LOG%" 2>&1
+echo ---- irodori exit=%ERRORLEVEL% >> "%LOG%"
 
-echo [8/8] Installing Qwen3-TTS (English) ...
+echo [8/8] Installing Qwen3-TTS, Chatterbox and CosyVoice 3 ...
 echo ==== STEP 8 qwen >> "%LOG%"
-if not exist ".venv-qwen\Scripts\python.exe" uv venv --python 3.12 .venv-qwen >> "%LOG%" 2>&1
-uv pip install --python ".venv-qwen\Scripts\python.exe" torch==2.8.0 torchaudio==2.8.0 --index-url https://download.pytorch.org/whl/%GPU% >> "%LOG%" 2>&1
-echo ---- qwen torch exit=%ERRORLEVEL% >> "%LOG%"
-uv pip install --python ".venv-qwen\Scripts\python.exe" qwen-tts==0.1.1 >> "%LOG%" 2>&1
-echo ---- qwen-tts exit=%ERRORLEVEL% >> "%LOG%"
+call "%~dp0setup_qwen.bat" < nul >> "%LOG%" 2>&1
+echo ---- qwen exit=%ERRORLEVEL% >> "%LOG%"
+echo ==== STEP 8 chatterbox >> "%LOG%"
+call "%~dp0setup_chatterbox.bat" < nul >> "%LOG%" 2>&1
+echo ---- chatterbox exit=%ERRORLEVEL% >> "%LOG%"
+echo ==== STEP 8 cosyvoice >> "%LOG%"
+call "%~dp0setup_cosyvoice.bat" < nul >> "%LOG%" 2>&1
+echo ---- cosyvoice exit=%ERRORLEVEL% >> "%LOG%"
 
 echo Verifying ...
 echo ==== STEP 9 verify >> "%LOG%"
 echo -- main venv >> "%LOG%"
 ".venv\Scripts\python.exe" -c "import kokoro_onnx, misaki, fastapi; print('main ok')" >> "%LOG%" 2>&1
-echo -- qwen venv >> "%LOG%"
-".venv-qwen\Scripts\python.exe" -c "import torch, qwen_tts; print('qwen', torch.__version__, torch.cuda.is_available(), torch.cuda.get_device_name(0) if torch.cuda.is_available() else '')" >> "%LOG%" 2>&1
-echo -- irodori venv >> "%LOG%"
-"irodori\.venv\Scripts\python.exe" -c "import torch; print('irodori', torch.__version__, torch.cuda.is_available(), torch.cuda.get_device_name(0) if torch.cuda.is_available() else '')" >> "%LOG%" 2>&1
+for %%V in (".venv-qwen" ".venv-chatterbox" "irodori\.venv" "cosyvoice\.venv") do (
+  echo -- %%~V >> "%LOG%"
+  "%%~V\Scripts\python.exe" -c "import torch; x=getattr(torch,'xpu',None); print(torch.__version__, 'cuda/rocm:', torch.cuda.is_available(), 'xpu:', bool(x and x.is_available()))" >> "%LOG%" 2>&1
+)
 echo ==== ALL DONE >> "%LOG%"
 
 echo.

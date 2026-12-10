@@ -10,7 +10,11 @@ echo.
 echo Smart App Control is enforcing on this PC, so an unsigned Python cannot be
 echo used, and uv's downloaded builds are unsigned. Install the signed one:
 echo.
-echo     https://www.python.org/downloads/release/python-31011/
+if "%1"=="3.12" (
+  echo     https://www.python.org/downloads/release/python-31210/
+) else (
+  echo     https://www.python.org/downloads/release/python-31011/
+)
 echo     (Windows installer 64-bit; "Install for me only" is enough)
 echo.
 echo Then run this setup again. You do not need to turn Smart App Control off.

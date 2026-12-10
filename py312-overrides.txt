@@ -1,0 +1,7 @@
+# Used only for AMD (Python 3.12): these pins in CosyVoice and Irodori have no
+# prebuilt Windows wheels for Python 3.12 and would need the MSVC build tools.
+# Newer versions that do have wheels and keep the same APIs.
+grpcio==1.62.3
+grpcio-tools==1.62.3
+pyworld==0.3.5
+sentencepiece==0.2.0

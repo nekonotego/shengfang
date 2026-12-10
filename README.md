@@ -34,13 +34,13 @@ person talking, not like an AI reading aloud.
 | | |
 |---|---|
 | OS | **Windows 10 / 11 only** (no macOS, no Linux) |
-| GPU | NVIDIA with a driver that supports CUDA 12.8; **8 GB VRAM is enough** |
+| GPU | **NVIDIA** with a driver that supports CUDA 12.8 (tested; **8 GB VRAM is enough**). **AMD** Radeon and **Intel** Arc: experimental, see [GPU support](#gpu-support). No GPU: every engine still runs on the CPU, slowly |
 | Disk | about 23 GB for all four engines, plus about 4.5 GB more the first time you clone a voice with Qwen3-TTS. Each engine is optional — install only the languages you need |
 | Network | only for the first launch and for downloading engines; after that it works offline |
 | Python | not needed for the release download. Only on PCs with Smart App Control turned on, install a signed Python from python.org (see [Install notes](#install-notes-or-why-the-setup-scripts-look-the-way-they-do)) |
 
-Without an NVIDIA GPU only Kokoro works, which is fine for checking timing but does not
-sound like a person. Details are under [Requirements](#requirements).
+Without a supported GPU the engines run on the CPU. They still sound like a person, but each
+line takes one to two minutes instead of seconds. Details are under [Requirements](#requirements).
 
 **Sound effects and music: coming soon.** Earlier versions generated both, and both were
 removed: the sound-effect model is licensed for non-commercial use only, and the music model
@@ -49,7 +49,7 @@ pinned an old torch on Windows and took about 17 GB on its own
 whose licences allow commercial use; the timeline already has tracks waiting for them.
 
 > **Status:** works, used daily by its author, rough around the edges. **Windows only** —
-> macOS and Linux are not supported — and the good engines need an NVIDIA GPU. All four engines are under licences that permit commercial use; read
+> macOS and Linux are not supported — and the engines are tested on NVIDIA GPUs (AMD and Intel are experimental). All four engines are under licences that permit commercial use; read
 > [THIRD_PARTY.md](THIRD_PARTY.md) for the watermark and voice-cloning conditions they carry.
 
 ## What it does
@@ -86,15 +86,48 @@ come in the same three languages.
 
 | | |
 |---|---|
-| OS | Windows 10 / 11 only. macOS and Linux are not supported: the engines need NVIDIA CUDA, and the setup and launch scripts are Windows-specific. `start.command` is an old macOS launcher kept for reference; it has never been tested with the current engines. |
-| GPU | NVIDIA with CUDA 12.8 support. 8 GB VRAM is enough: only one engine stays
+| OS | Windows 10 / 11 only (AMD needs Windows 11). macOS and Linux are not supported: the setup and launch scripts are Windows-specific. `start.command` is an old macOS launcher kept for reference; it has never been tested with the current engines. |
+| GPU | NVIDIA with CUDA 12.8 support (AMD and Intel: see [GPU support](#gpu-support)). 8 GB VRAM is enough: only one engine stays
         resident at a time, and the heaviest (CosyVoice 3) peaks around 3.5 GB.
         Developed on an RTX 5060 Laptop (sm_120, 7.9 GB). |
 | Disk | 22.8 GB measured with all four engines installed, models included. Qwen3-TTS voice cloning downloads one more model (the Base model, about 4.5 GB) the first time it is used |
 | Python | Not needed for the release: `Shengfang.exe` fetches its own on first launch. On a PC with Smart App Control enforcing, install the signed Python 3.10 and 3.12 from python.org and use `start.bat` instead (see the install notes below). From source: 3.10+; the setup scripts build their own isolated environments |
 
-Without a GPU you still get Kokoro, which is fine for checking timing but does not sound
-like a person. That was the whole reason the other engines are here.
+Without a GPU the four engines run on the CPU. On the development laptop one test line took
+about one to two minutes on the CPU, loading included (Chatterbox 66 s, CosyVoice 99 s,
+Qwen3-TTS 114 s, Irodori-TTS 126 s). Kokoro is the fast CPU option for checking timing.
+
+## GPU support
+
+The setup scripts look at the graphics card and install the matching PyTorch (`_gpusel.bat`
+decides, `_torch.bat` installs).
+
+| GPU | Status | What gets installed | Notes |
+|---|---|---|---|
+| NVIDIA | Supported, tested | PyTorch 2.10 (CUDA 12.8), Python 3.10 | Qwen3-TTS gets CUDA Graphs (about 11x faster) only here |
+| AMD Radeon | **Experimental** | AMD's PyTorch for Windows (ROCm 7.2.1): PyTorch 2.9.1, Python 3.12 | Windows 11 and AMD driver 26.2.2 or newer. AMD lists RX 9070 / 9070 XT / 9060 XT, Radeon AI PRO R9700, RX 7700, RX 7900 XTX, Radeon PRO W7900 and Ryzen AI Max |
+| Intel Arc | **Experimental** | PyTorch 2.10 (XPU), Python 3.10 | Arc A/B series and Core Ultra with Arc graphics. CosyVoice 3 runs on the CPU here: its GPU code is CUDA-only |
+| None | Works, slow | PyTorch 2.10 (CPU) | About one to two minutes per line |
+
+"Experimental" means the code paths are written from AMD's and Intel's install guides but have
+never run on a real AMD or Intel card. What was checked on the NVIDIA development machine:
+
+- the card detection, against nine real card names (integrated Radeon and Intel UHD graphics
+  correctly fall back to the CPU);
+- installing AMD's and Intel's PyTorch through the scripts;
+- all four engines on Python 3.12 with PyTorch 2.9.1, the versions AMD ships, running on the CPU.
+  CosyVoice 3 and Irodori-TTS pin a few packages that have no Python 3.12 build for Windows;
+  `py312-overrides.txt` swaps in newer versions that do;
+- all four engines on the CPU, and on the NVIDIA GPU as before.
+
+AMD's PyTorch crashes on import on a PC without a supported Radeon, which is why the detection
+only picks AMD for the cards above. **If you have an AMD or Intel card, please try it and open
+an issue with what happened** — that is the missing step.
+
+To override the detection, set `SHENGFANG_GPU` to `nvidia`, `amd`, `intel` or `cpu` before
+running a setup script. To run the engines on the CPU even with a GPU present, set
+`SHENGFANG_DEVICE=cpu`. To switch an engine to another GPU type, delete its environment folder
+(`.venv-qwen`, `.venv-chatterbox`, `cosyvoice\.venv` or `irodori\.venv`) and run its setup again.
 
 ## Install
 
@@ -333,12 +366,25 @@ non-commercial models were left out, are in [THIRD_PARTY.md](THIRD_PARTY.md).
 | | |
 |---|---|
 | 系统 | **只支持 Windows 10 / 11**（不支持 macOS、Linux） |
-| 显卡 | NVIDIA 显卡，驱动要支持 CUDA 12.8；**8 GB 显存够用** |
+| 显卡 | **NVIDIA**（驱动支持 CUDA 12.8，已测试，**8 GB 显存够用**）；**AMD** Radeon 和 **Intel** Arc 为实验性支持；没有显卡也能用 CPU 跑，只是慢 |
 | 硬盘 | 四个引擎全装约 23 GB；第一次用 Qwen3-TTS 克隆声音时还要再下载约 4.5 GB。引擎都可以按需只装需要的语言 |
 | 网络 | 只有第一次启动和下载引擎时需要，之后离线可用 |
 | Python | 下载发布版不需要。只有开着「智能应用控制」的电脑，需要装 python.org 的签名版 Python（见下文） |
 
-没有 NVIDIA 显卡的话只有 Kokoro 能用，适合核对时序，但听起来不像真人。
+没有可用的显卡时，四个引擎都在 CPU 上跑，声音一样像真人，只是每句要一到两分钟。
+
+**显卡支持**
+
+| 显卡 | 状态 | 装的是 | 说明 |
+|---|---|---|---|
+| NVIDIA | 正式支持，已测试 | PyTorch 2.10（CUDA 12.8），Python 3.10 | 只有这里 Qwen3-TTS 能用 CUDA Graphs 提速（约 11 倍） |
+| AMD Radeon | **实验性** | AMD 的 Windows 版 PyTorch（ROCm 7.2.1）：PyTorch 2.9.1，Python 3.12 | 需要 Windows 11 和 26.2.2 以上的 AMD 驱动。AMD 列出的型号：RX 9070 / 9070 XT / 9060 XT、Radeon AI PRO R9700、RX 7700、RX 7900 XTX、Radeon PRO W7900、Ryzen AI Max |
+| Intel Arc | **实验性** | PyTorch 2.10（XPU），Python 3.10 | Arc A/B 系列和带 Arc 显卡的 Core Ultra。CosyVoice 3 在这里用 CPU：它的显卡代码只写了 CUDA |
+| 没有显卡 | 能用，慢 | PyTorch 2.10（CPU） | 每句约一到两分钟 |
+
+「实验性」是指代码照 AMD 和 Intel 的官方安装说明写好了，但还没在真的 AMD、Intel 显卡上跑过。在开发用的 NVIDIA 电脑上验证过：显卡识别（9 个显卡名，核显会正确退回 CPU）、用脚本装上 AMD 和 Intel 版 PyTorch、四个引擎在 AMD 用的 Python 3.12 + PyTorch 2.9.1 下（CPU）都能生成、四个引擎在 CPU 和 NVIDIA 上都正常。**有 AMD 或 Intel 显卡的话，欢迎试用并在 Issue 里告诉我们结果。**
+
+安装前设 `SHENGFANG_GPU=nvidia / amd / intel / cpu` 可以手动指定显卡类型；设 `SHENGFANG_DEVICE=cpu` 可以在有显卡时也强制用 CPU。换显卡类型时，删掉对应引擎的环境文件夹再重新安装。
 
 做它的起因很具体：要日语、英语、中文的**真人感**配音，不是 AI 念稿那种调子。
 **音效和音乐生成：即将推出。**早期版本带过这两样，后来去掉了——音效那个模型是非商用许可，
@@ -364,7 +410,7 @@ non-commercial models were left out, are in [THIRD_PARTY.md](THIRD_PARTY.md).
 要求统一采样率、位深、声道，把所有片段的响度按 ITU-R BS.1770-4 对齐到同一个值，
 再按命名规则打包。
 
-**硬件**：**只支持 Windows**（Windows 10/11），不支持 macOS 和 Linux——引擎需要 NVIDIA 的 CUDA，安装和启动脚本也只为 Windows 写。另外需要支持 CUDA 12.8 的 NVIDIA 显卡。8 GB 显存够用——同一时间只加载一个
+**硬件**：**只支持 Windows**（Windows 10/11；AMD 需要 Windows 11），不支持 macOS 和 Linux——安装和启动脚本只为 Windows 写。显卡以支持 CUDA 12.8 的 NVIDIA 为准，AMD 和 Intel 为实验性支持（见上方「显卡支持」）。8 GB 显存够用——同一时间只加载一个
 引擎，最重的 CosyVoice 3 峰值约 3.5 GB。四个引擎全装约 23 GB（含模型）。
 开发机是 RTX 5060 Laptop（sm_120，7.9 GB）。
 
@@ -421,12 +467,25 @@ non-commercial models were left out, are in [THIRD_PARTY.md](THIRD_PARTY.md).
 | | |
 |---|---|
 | OS | **Windows 10 / 11 のみ**（macOS・Linux には非対応） |
-| GPU | CUDA 12.8 に対応したドライバーの NVIDIA のカード。**VRAM 8 GB で足ります** |
+| GPU | **NVIDIA**（CUDA 12.8 対応ドライバー、動作確認済み、**VRAM 8 GB で足ります**）。**AMD** Radeon と **Intel** Arc は実験的サポート。GPU がなくても CPU で動きますが遅くなります |
 | ディスク | 4 つのエンジンすべてで約 23 GB。Qwen3-TTS で初めて声をクローンするときに、さらに約 4.5 GB をダウンロードします。エンジンは必要な言語の分だけ入れれば十分です |
 | ネットワーク | 初回起動とエンジンのダウンロード時だけ必要。その後はオフラインで使えます |
 | Python | 配布版には不要です。スマート アプリ コントロールが有効なパソコンだけ、python.org の署名付き Python が必要です（下記参照） |
 
-NVIDIA のカードがない場合は Kokoro だけが使えます。タイミングの確認には十分ですが、人の声には聞こえません。
+使える GPU がない場合、四つのエンジンは CPU で動きます。声の自然さは同じですが、1 行に 1〜2 分かかります。
+
+**GPU サポート**
+
+| GPU | 状態 | 入るもの | 備考 |
+|---|---|---|---|
+| NVIDIA | 正式サポート、動作確認済み | PyTorch 2.10（CUDA 12.8）、Python 3.10 | Qwen3-TTS の CUDA Graphs による高速化（約 11 倍）はここだけ |
+| AMD Radeon | **実験的** | AMD の Windows 版 PyTorch（ROCm 7.2.1）：PyTorch 2.9.1、Python 3.12 | Windows 11 と AMD ドライバー 26.2.2 以降が必要。AMD の対応表：RX 9070 / 9070 XT / 9060 XT、Radeon AI PRO R9700、RX 7700、RX 7900 XTX、Radeon PRO W7900、Ryzen AI Max |
+| Intel Arc | **実験的** | PyTorch 2.10（XPU）、Python 3.10 | Arc A/B シリーズと Arc グラフィックス搭載の Core Ultra。CosyVoice 3 は GPU 処理が CUDA 専用のため CPU で動きます |
+| なし | 動作するが遅い | PyTorch 2.10（CPU） | 1 行あたり約 1〜2 分 |
+
+「実験的」とは、AMD と Intel の公式インストール手順に沿ってコードを書いたものの、実際の AMD・Intel のカードではまだ動かしていない、という意味です。開発用の NVIDIA マシンでは次を確認しました：カードの判定（9 種類のカード名。内蔵 GPU は正しく CPU に切り替わる）、スクリプトによる AMD 版・Intel 版 PyTorch のインストール、AMD と同じ Python 3.12 + PyTorch 2.9.1 での四エンジンの生成（CPU）、CPU と NVIDIA での四エンジンの動作。**AMD や Intel のカードをお持ちの方は、ぜひ試して Issue で結果を教えてください。**
+
+インストール前に `SHENGFANG_GPU=nvidia / amd / intel / cpu` を設定すると GPU の種類を指定できます。`SHENGFANG_DEVICE=cpu` を設定すると、GPU があっても CPU で動かします。GPU の種類を変えるときは、そのエンジンの環境フォルダーを削除してからインストールし直してください。
 
 作った理由ははっきりしています。日本語・英語・中国語で、**人が喋っているように聞こえる**
 音声が欲しかったからです。AI が原稿を読み上げるあの調子ではなく。
@@ -458,7 +517,7 @@ NVIDIA のカードがない場合は Kokoro だけが使えます。タイミ�
 全クリップのラウドネスを ITU-R BS.1770-4 で同じ値に合わせたうえで、
 命名規則どおりにまとめます。
 
-**動作環境**：**Windows 専用**（Windows 10/11）です。macOS と Linux には対応していません。エンジンが NVIDIA の CUDA を必要とし、セットアップと起動のスクリプトも Windows 向けだからです。加えて、CUDA 12.8 に対応した NVIDIA のカードが必要です。同時に読み込まれる
+**動作環境**：**Windows 専用**（Windows 10/11。AMD は Windows 11 が必要）です。macOS と Linux には対応していません。セットアップと起動のスクリプトが Windows 向けだからです。GPU は CUDA 12.8 対応の NVIDIA が基準で、AMD と Intel は実験的サポートです（上の「GPU サポート」を参照）。同時に読み込まれる
 エンジンは一つだけなので VRAM は 8 GB で足ります（最も重い CosyVoice 3 が約 3.5 GB）。
 四つすべて入れるとモデルを含めて約 23 GB。開発機は RTX 5060 Laptop（sm_120、7.9 GB）です。
 

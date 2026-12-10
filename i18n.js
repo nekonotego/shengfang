@@ -242,10 +242,12 @@
     /* 引擎页 */
     "每个引擎都是单独下载的，按需要装就行。显存有限，同一时间只有一个引擎留在后台，切换时另一个会自动关掉。":
       "Each engine is a separate download — take only what you need. VRAM is limited, so only one engine stays resident; switching closes the other one.",
-    "第一次使用会从 Hugging Face 下载模型（每个约 4.5 GB），并需要 NVIDIA 显卡。":
-      "First use downloads the models from Hugging Face (about 4.5 GB each) and needs an NVIDIA card.",
-    "第一次使用会从 Hugging Face 下载模型，建议有 NVIDIA 显卡。":
-      "First use downloads the model from Hugging Face; an NVIDIA card is recommended.",
+    "第一次使用会从 Hugging Face 下载模型（每个约 4.5 GB）。建议用显卡，CPU 上会很慢。":
+      "First use downloads the models from Hugging Face (about 4.5 GB each). A GPU is recommended; on the CPU it is slow.",
+    "第一次使用会从 Hugging Face 下载模型。建议用显卡，CPU 上会很慢。":
+      "First use downloads the model from Hugging Face. A GPU is recommended; on the CPU it is slow.",
+    "（实验性支持）": " (experimental)",
+    "，CPU 上生成会很慢": ", generation on the CPU is slow",
     "第一次加载约 3.4 GB 的模型，可能要几分钟。":
       "The first load pulls about 3.4 GB of model and can take a few minutes.",
     "安装中": "Installing",
@@ -633,8 +635,10 @@
     "生成什么": "何を生成するか",
     "秒 · 耗时": "秒 ・ 所要",
     "秒。": " 秒。",
-    "第一次使用会从 Hugging Face 下载模型（每个约 4.5 GB），并需要 NVIDIA 显卡。": "初回は Hugging Face からモデルを取得します（各約 4.5 GB）。NVIDIA のカードが必要です。",
-    "第一次使用会从 Hugging Face 下载模型，建议有 NVIDIA 显卡。": "初回は Hugging Face からモデルを取得します。NVIDIA のカードを推奨します。",
+    "第一次使用会从 Hugging Face 下载模型（每个约 4.5 GB）。建议用显卡，CPU 上会很慢。": "初回は Hugging Face からモデルを取得します（各約 4.5 GB）。GPU を推奨します。CPU では遅くなります。",
+    "第一次使用会从 Hugging Face 下载模型。建议用显卡，CPU 上会很慢。": "初回は Hugging Face からモデルを取得します。GPU を推奨します。CPU では遅くなります。",
+    "（实验性支持）": "（実験的サポート）",
+    "，CPU 上生成会很慢": "・CPU での生成は遅くなります",
     "第一次加载约 3.4 GB 的模型，可能要几分钟。": "初回は約 3.4 GB のモデルを読み込むため、数分かかることがあります。",
     "结果": "結果",
     "给这个声线起个名字（比如：梅、老师、旁白）": "この声に名前を付けてください（例：メイ、先生、ナレーション）",
