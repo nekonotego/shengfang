@@ -13,8 +13,8 @@ pinned an old torch on Windows and took about 17 GB on its own
 ([THIRD_PARTY.md](THIRD_PARTY.md) has the details). They'll come back once there are models
 whose licences allow commercial use; the timeline already has tracks waiting for them.
 
-> **Status:** works, used daily by its author, rough around the edges. Windows + NVIDIA only
-> for the good engines. All four engines are under licences that permit commercial use; read
+> **Status:** works, used daily by its author, rough around the edges. **Windows only** —
+> macOS and Linux are not supported — and the good engines need an NVIDIA GPU. All four engines are under licences that permit commercial use; read
 > [THIRD_PARTY.md](THIRD_PARTY.md) for the watermark and voice-cloning conditions they carry.
 
 ## What it does
@@ -51,7 +51,7 @@ come in the same three languages.
 
 | | |
 |---|---|
-| OS | Windows 10 / 11 (a macOS launcher exists but is untested on the GPU engines) |
+| OS | Windows 10 / 11 only. macOS and Linux are not supported: the engines need NVIDIA CUDA, and the setup and launch scripts are Windows-specific. `start.command` is an old macOS launcher kept for reference; it has never been tested with the current engines. |
 | GPU | NVIDIA with CUDA 12.8 support. 8 GB VRAM is enough: only one engine stays
         resident at a time, and the heaviest (CosyVoice 3) peaks around 3.5 GB.
         Developed on an RTX 5060 Laptop (sm_120, 7.9 GB). |
@@ -306,7 +306,7 @@ non-commercial models were left out, are in [THIRD_PARTY.md](THIRD_PARTY.md).
 要求统一采样率、位深、声道，把所有片段的响度按 ITU-R BS.1770-4 对齐到同一个值，
 再按命名规则打包。
 
-**硬件**：Windows 10/11 + 支持 CUDA 12.8 的 NVIDIA 显卡。8 GB 显存够用——同一时间只加载一个
+**硬件**：**只支持 Windows**（Windows 10/11），不支持 macOS 和 Linux——引擎需要 NVIDIA 的 CUDA，安装和启动脚本也只为 Windows 写。另外需要支持 CUDA 12.8 的 NVIDIA 显卡。8 GB 显存够用——同一时间只加载一个
 引擎，最重的 CosyVoice 3 峰值约 3.5 GB。四个引擎全装约 23 GB（含模型）。
 开发机是 RTX 5060 Laptop（sm_120，7.9 GB）。
 
@@ -376,7 +376,7 @@ non-commercial models were left out, are in [THIRD_PARTY.md](THIRD_PARTY.md).
 全クリップのラウドネスを ITU-R BS.1770-4 で同じ値に合わせたうえで、
 命名規則どおりにまとめます。
 
-**動作環境**：Windows 10/11 と、CUDA 12.8 に対応した NVIDIA のカード。同時に読み込まれる
+**動作環境**：**Windows 専用**（Windows 10/11）です。macOS と Linux には対応していません。エンジンが NVIDIA の CUDA を必要とし、セットアップと起動のスクリプトも Windows 向けだからです。加えて、CUDA 12.8 に対応した NVIDIA のカードが必要です。同時に読み込まれる
 エンジンは一つだけなので VRAM は 8 GB で足ります（最も重い CosyVoice 3 が約 3.5 GB）。
 四つすべて入れるとモデルを含めて約 23 GB。開発機は RTX 5060 Laptop（sm_120、7.9 GB）です。
 
