@@ -1,11 +1,46 @@
 # 声坊 Shengfang
 
-A local text-to-speech studio for game development.
+**A local voice-over studio for indie game developers.** Think of it as a free, open-source,
+offline alternative to cloud voice services like ElevenLabs — built around the work of
+actually shipping a game, not just turning text into audio.
 Everything runs on your own machine — no API keys, no cloud, no per-character billing,
 and nothing you type or record ever leaves the computer.
 
 It was built for one specific need: Japanese, English and Chinese speech that sounds like a
 person talking, not like an AI reading aloud.
+
+## Why use it
+
+- **Rewrite as often as you like.** Game dialogue changes constantly, and cloud services
+  bill every regeneration. Here it runs on your GPU: no per-character cost, no quota.
+- **Your script and your voice stay private.** Unreleased dialogue, lore and your own
+  recordings never leave the machine; after the one-time model download it works offline.
+- **It sounds like a person.** Each language gets the engine that does it best —
+  Irodori-TTS for Japanese (laughs and sighs included), Chatterbox for English, CosyVoice 3
+  for Chinese, Qwen3-TTS for Korean, French, Spanish and Italian.
+- **The same character keeps the same voice.** Save a voice you like as a character and
+  every later line is that same speaker, not a new random one.
+- **It goes all the way to the game engine.** Batch a whole script into one file per line,
+  sync lines against a cutscene video, and export at the sample rate, bit depth, channels
+  and loudness UE5, Unity, Wwise or FMOD expect.
+- **Safe to ship.** Only models whose licences allow commercial use are included, so what
+  you generate can go into a game you sell.
+- **The hard part of installing is done.** Each engine lives in its own environment with
+  the versions that work on recent NVIDIA cards and Windows 11; one click on the Engines
+  page installs it.
+
+## What you need
+
+| | |
+|---|---|
+| OS | **Windows 10 / 11 only** (no macOS, no Linux) |
+| GPU | NVIDIA with a driver that supports CUDA 12.8; **8 GB VRAM is enough** |
+| Disk | about 23 GB for all four engines, plus about 4.5 GB more the first time you clone a voice with Qwen3-TTS. Each engine is optional — install only the languages you need |
+| Network | only for the first launch and for downloading engines; after that it works offline |
+| Python | not needed for the release download. Only on PCs with Smart App Control turned on, install a signed Python from python.org (see [Install notes](#install-notes-or-why-the-setup-scripts-look-the-way-they-do)) |
+
+Without an NVIDIA GPU only Kokoro works, which is fine for checking timing but does not
+sound like a person. Details are under [Requirements](#requirements).
 
 **Sound effects and music: coming soon.** Earlier versions generated both, and both were
 removed: the sound-effect model is licensed for non-commercial use only, and the music model
@@ -55,8 +90,8 @@ come in the same three languages.
 | GPU | NVIDIA with CUDA 12.8 support. 8 GB VRAM is enough: only one engine stays
         resident at a time, and the heaviest (CosyVoice 3) peaks around 3.5 GB.
         Developed on an RTX 5060 Laptop (sm_120, 7.9 GB). |
-| Disk | 22.8 GB measured with all four engines installed, models included |
-| Python | 3.10+ — the setup scripts build their own isolated environments |
+| Disk | 22.8 GB measured with all four engines installed, models included. Qwen3-TTS voice cloning downloads one more model (the Base model, about 4.5 GB) the first time it is used |
+| Python | Not needed for the release: `Shengfang.exe` fetches its own on first launch. On a PC with Smart App Control enforcing, install the signed Python 3.10 and 3.12 from python.org and use `start.bat` instead (see the install notes below). From source: 3.10+; the setup scripts build their own isolated environments |
 
 Without a GPU you still get Kokoro, which is fine for checking timing but does not sound
 like a person. That was the whole reason the other engines are here.
@@ -279,8 +314,31 @@ non-commercial models were left out, are in [THIRD_PARTY.md](THIRD_PARTY.md).
 
 # 中文
 
-声坊是一个本地的语音合成工作台，给做游戏用的。全部在自己机器上跑：不用 API key、不连云、
-不按字收费，输入的文字和录的音都不会离开这台电脑。
+**声坊是给独立游戏开发者用的本地配音工作台。**可以把它看成 ElevenLabs 这类云端配音服务的
+开源、免费、离线替代品，而且专门为「做游戏」这件事设计，不只是把文字变成声音。
+全部在自己机器上跑：不用 API key、不连云、不按字收费，输入的文字和录的音都不会离开这台电脑。
+
+**为什么用声坊**
+
+- **台词随便改。**游戏台词总要反复改，云服务每重新生成一次都要计费。声坊在你自己的显卡上跑，不按字收费，也没有额度上限。
+- **剧本和声音不外传。**没发布的台词、世界观设定、你自己的录音都留在本机；模型下载一次之后，断网也能用。
+- **像真人说话。**每种语言用最擅长它的引擎：日语 Irodori-TTS（能做笑声叹气）、英语 Chatterbox、中文 CosyVoice 3、韩法西意 Qwen3-TTS。
+- **同一个角色永远是同一个声音。**把喜欢的声线存成角色，之后每一句都是同一个人，不会每次换一个。
+- **一路做到游戏引擎里。**整份剧本批量出音（一行一个文件），对着过场视频对位，再按 UE5 / Unity / Wwise / FMOD 要求的采样率、位深、声道和响度导出。
+- **能放心商用。**只收许可允许商用的模型，做出来的声音可以放进要卖的游戏里。
+- **最麻烦的安装已经替你做好。**每个引擎住在自己的环境里，版本都在新的 NVIDIA 显卡和 Windows 11 上验证过；在「引擎」页点一下就能装。
+
+**所需规格**
+
+| | |
+|---|---|
+| 系统 | **只支持 Windows 10 / 11**（不支持 macOS、Linux） |
+| 显卡 | NVIDIA 显卡，驱动要支持 CUDA 12.8；**8 GB 显存够用** |
+| 硬盘 | 四个引擎全装约 23 GB；第一次用 Qwen3-TTS 克隆声音时还要再下载约 4.5 GB。引擎都可以按需只装需要的语言 |
+| 网络 | 只有第一次启动和下载引擎时需要，之后离线可用 |
+| Python | 下载发布版不需要。只有开着「智能应用控制」的电脑，需要装 python.org 的签名版 Python（见下文） |
+
+没有 NVIDIA 显卡的话只有 Kokoro 能用，适合核对时序，但听起来不像真人。
 
 做它的起因很具体：要日语、英语、中文的**真人感**配音，不是 AI 念稿那种调子。
 **音效和音乐生成：即将推出。**早期版本带过这两样，后来去掉了——音效那个模型是非商用许可，
@@ -342,9 +400,33 @@ non-commercial models were left out, are in [THIRD_PARTY.md](THIRD_PARTY.md).
 
 # 日本語
 
-声坊（Shengfang）は、ゲーム制作のためのローカル音声合成ツールです。すべて自分のマシンで
-動きます。API キーは不要、クラウドにもつながらず、文字数課金もありません。入力した文章や
-録音がこのパソコンから出ることはありません。
+**声坊（Shengfang）は、インディーゲーム開発者のためのローカル音声収録ツールです。**ElevenLabs
+のようなクラウド音声サービスの、オープンソース・無料・オフラインの代替と考えてください。
+テキストを音声にするだけでなく、「ゲームを作る」作業に合わせて設計しています。
+すべて自分のマシンで動きます。API キーは不要、クラウドにもつながらず、文字数課金もありません。
+入力した文章や録音がこのパソコンから出ることはありません。
+
+**声坊を使う理由**
+
+- **セリフは何度でも直せる。**ゲームのセリフは何度も書き直すもので、クラウドサービスは生成し直すたびに課金されます。声坊は自分の GPU で動くので、文字数課金も上限もありません。
+- **台本も声も外に出ない。**未発表のセリフ、世界観の設定、自分の録音は手元に残ります。モデルを一度ダウンロードすれば、オフラインでも使えます。
+- **人が喋っているように聞こえる。**言語ごとに一番得意なエンジンを使います。日本語は Irodori-TTS（笑い声やため息も出せます）、英語は Chatterbox、中国語は CosyVoice 3、韓・仏・西・伊は Qwen3-TTS です。
+- **同じキャラクターはずっと同じ声。**気に入った声をキャラクターとして保存すれば、以後のセリフはすべて同じ話者になります。
+- **ゲームエンジンまでつながる。**台本を一括で 1 行 1 ファイルに生成し、ムービーに合わせて配置し、UE5 / Unity / Wwise / FMOD が求めるサンプリング周波数・ビット深度・チャンネル・ラウドネスで書き出せます。
+- **安心して商用利用できる。**商用利用が認められたモデルだけを使っているので、生成した音声を販売するゲームに入れられます。
+- **一番面倒なインストールは済ませてあります。**各エンジンは専用の環境に入っており、新しい NVIDIA のカードと Windows 11 で動作を確かめたバージョンです。「エンジン」タブでクリックするだけで入ります。
+
+**必要なスペック**
+
+| | |
+|---|---|
+| OS | **Windows 10 / 11 のみ**（macOS・Linux には非対応） |
+| GPU | CUDA 12.8 に対応したドライバーの NVIDIA のカード。**VRAM 8 GB で足ります** |
+| ディスク | 4 つのエンジンすべてで約 23 GB。Qwen3-TTS で初めて声をクローンするときに、さらに約 4.5 GB をダウンロードします。エンジンは必要な言語の分だけ入れれば十分です |
+| ネットワーク | 初回起動とエンジンのダウンロード時だけ必要。その後はオフラインで使えます |
+| Python | 配布版には不要です。スマート アプリ コントロールが有効なパソコンだけ、python.org の署名付き Python が必要です（下記参照） |
+
+NVIDIA のカードがない場合は Kokoro だけが使えます。タイミングの確認には十分ですが、人の声には聞こえません。
 
 作った理由ははっきりしています。日本語・英語・中国語で、**人が喋っているように聞こえる**
 音声が欲しかったからです。AI が原稿を読み上げるあの調子ではなく。
