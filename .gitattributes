@@ -1,0 +1,2 @@
+# Batch files are stored with CRLF as-is: cmd.exe mis-parses labels in LF batch files.
+*.bat -text

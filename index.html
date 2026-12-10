@@ -465,7 +465,7 @@ const SAMPLES = {
 };
 const $ = (id) => document.getElementById(id);
 const EMOJIS = [["🤭", "笑"], ["😮‍💨", "叹气"], ["⏸️", "停顿"], ["👂", "耳语"], ["🥺", "颤声"], ["😭", "哭腔"], ["😪", "犯困"], ["🫶", "温柔"]];
-const FIRST_RUN = { qwen: "第一次使用会从 Hugging Face 下载模型（每个约 4.5 GB），并需要 NVIDIA 显卡。", irodori: "第一次使用会从 Hugging Face 下载模型，建议有 NVIDIA 显卡。", sfx: "第一次加载约 3.4 GB 的模型，可能要几分钟。", music: "第一次使用会下载约 10 GB 的模型，可能要十几分钟。" };
+const FIRST_RUN = { qwen: "第一次使用会从 Hugging Face 下载模型（每个约 4.5 GB）。建议用显卡，CPU 上会很慢。", irodori: "第一次使用会从 Hugging Face 下载模型。建议用显卡，CPU 上会很慢。", sfx: "第一次加载约 3.4 GB 的模型，可能要几分钟。", music: "第一次使用会下载约 10 GB 的模型，可能要十几分钟。" };
 const state = { langs: [], lang: null, voice: {}, busy: false, timer: null, sex: "all", kokoroVoices: [], loadStart: {}, clones: [], scVoices: {}, scDone: [], presets: {}, cat: {}, engTimer: null, tab: "stage", chars: [], char: "" };
 
 function el(tag, props, ...kids) {
@@ -495,8 +495,10 @@ async function refreshEngine(name, noteEl) {
   if (!st.installed) noteEl.textContent = st.error;
   else if (st.error) noteEl.textContent = st.title + " 出错：" + st.error;
   else if (st.ready) noteEl.textContent = st.title + " 已就绪（运行在 "
-    + (st.device === "cuda" ? "显卡" : (st.device || "本机")) + " 上"
-    + (st.load_seconds ? "，加载用了 " + st.load_seconds + " 秒" : "") + "）。";
+    + (st.device === "cpu" ? "本机" : (st.gpu || "显卡")) + " 上"
+    + (st.gpu && /ROCm|XPU/.test(st.gpu) ? "（实验性支持）" : "")
+    + (st.load_seconds ? "，加载用了 " + st.load_seconds + " 秒" : "")
+    + (st.device === "cpu" ? "，CPU 上生成会很慢" : "") + "）。";
   else if (st.running) {
     if (!state.loadStart[name]) state.loadStart[name] = Date.now();
     noteEl.textContent = "正在加载 " + st.title + "…已等待 "

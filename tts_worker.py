@@ -40,9 +40,72 @@ for _stream in (sys.stdout, sys.stderr):
 
 OUT = os.path.abspath(args.out_dir)
 TOKEN = os.environ.get("SHENGFANG_WORKER_TOKEN", "")   # 主程序启动时给；手动单独运行时为空，只做来源校验
-STATE = {"engine": args.engine, "ready": False, "error": None, "device": None, "speakers": [],
+STATE = {"engine": args.engine, "ready": False, "error": None, "device": None, "gpu": None, "speakers": [],
          "load_seconds": None, "last_took": None, "note": ""}
 LOCK = threading.Lock()
+
+# ---------------- 用哪块设备 ----------------
+# NVIDIA 是正式支持；AMD（ROCm）、Intel（XPU）是实验性；没有可用显卡就用 CPU。
+# SHENGFANG_DEVICE=cpu 可以强制用 CPU（CPU 模式，也用来在有显卡的机器上测 CPU 路径）。
+DEVICE_PREF = os.environ.get("SHENGFANG_DEVICE", "auto").strip().lower()
+if DEVICE_PREF == "cpu":
+    # 在 import torch 之前藏起显卡，CosyVoice 这类把 "cuda" 写死在库里的引擎也会乖乖用 CPU
+    os.environ["CUDA_VISIBLE_DEVICES"] = ""
+    os.environ["HIP_VISIBLE_DEVICES"] = "-1"
+
+
+def pick_device():
+    """返回 "cuda"、"xpu" 或 "cpu"。AMD 的 ROCm 版 PyTorch 也走 torch.cuda，所以它也是 "cuda"。"""
+    import torch
+    if DEVICE_PREF == "cpu":
+        torch.cuda.is_available = lambda: False
+        if hasattr(torch, "xpu"):
+            torch.xpu.is_available = lambda: False
+        return "cpu"
+    if torch.cuda.is_available():
+        return "cuda"
+    xpu = getattr(torch, "xpu", None)
+    if xpu is not None and xpu.is_available():
+        return "xpu"
+    return "cpu"
+
+
+def is_nvidia():
+    """CUDA Graphs 这类只在 NVIDIA 上验证过的加速，只在这里打开。"""
+    import torch
+    return bool(torch.version.cuda) and not getattr(torch.version, "hip", None) and torch.cuda.is_available()
+
+
+def gpu_label(dev):
+    import torch
+    try:
+        if dev == "cuda":
+            kind = "AMD ROCm" if getattr(torch.version, "hip", None) else "NVIDIA CUDA"
+            return "%s · %s" % (kind, torch.cuda.get_device_name(0))
+        if dev == "xpu":
+            return "Intel XPU · %s" % torch.xpu.get_device_name(0)
+    except Exception:
+        pass
+    return "CPU"
+
+
+def empty_cache():
+    try:
+        import torch
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+        elif hasattr(torch, "xpu") and torch.xpu.is_available():
+            torch.xpu.empty_cache()
+    except Exception:
+        pass
+
+
+def set_device(dev, note=None):
+    STATE.update(device=dev, gpu=gpu_label(dev))
+    if note:
+        STATE["note"] = note
+    if dev != "cpu" and not is_nvidia():
+        print("注意：%s 是实验性支持，没有在实机上验证过" % STATE["gpu"], flush=True)
 
 QWEN_MODELS = {
     "preset": "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice",   # 预设音色 + 语气指示
@@ -203,14 +266,16 @@ class Qwen:
         self.model = None
         self.mode = None
         self.fast = False
+        self.dev = "cpu"
 
     def _load(self, mode):
         import torch
         if self.mode == mode:
             return
         self.model = None
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
+        dev = pick_device()
+        empty_cache()
+        if is_nvidia():
             try:
                 from faster_qwen3_tts import FasterQwen3TTS
                 self.model = FasterQwen3TTS.from_pretrained(QWEN_MODELS[mode], device="cuda",
@@ -221,13 +286,16 @@ class Qwen:
                 self.model = None
         if self.model is None:
             from qwen_tts import Qwen3TTSModel
-            if torch.cuda.is_available():
+            if dev == "cuda":
                 kw = dict(device_map="cuda:0", dtype=torch.bfloat16)
+            elif dev == "xpu":
+                kw = dict(device_map="xpu", dtype=torch.bfloat16)
             else:
                 kw = dict(device_map="cpu", dtype=torch.float32)
             self.model = Qwen3TTSModel.from_pretrained(QWEN_MODELS[mode], **kw)
             self.fast = False
         self.mode = mode
+        self.dev = dev
         STATE["note"] = "faster-qwen3-tts（CUDA Graphs）" if self.fast else "qwen_tts（未加速）"
 
     def _warmup(self, mode):
@@ -244,8 +312,8 @@ class Qwen:
     def load(self):
         import torch
         self._load("preset")
-        STATE.update(device="cuda" if torch.cuda.is_available() else "cpu",
-                     speakers=list(self.model.get_supported_speakers() or [])
+        set_device(self.dev)
+        STATE.update(speakers=list(self.model.get_supported_speakers() or [])
                      if hasattr(self.model, "get_supported_speakers") else [])
 
     def synth(self, req):
@@ -297,8 +365,18 @@ class Chatterbox:
     def load(self):
         import torch
         from chatterbox.tts import ChatterboxTTS
-        dev = "cuda" if torch.cuda.is_available() else "cpu"
-        self.model = ChatterboxTTS.from_pretrained(device=dev)
+        dev = pick_device()
+        if dev == "xpu":
+            # chatterbox 只在 cpu/mps 时把权重先读进内存，其他设备直接按 CUDA 读，
+            # 没有 CUDA 的 Intel 显卡上会读失败。所以先在 CPU 上建好，再整体搬到 xpu。
+            self.model = ChatterboxTTS.from_pretrained(device="cpu")
+            for part in ("t3", "s3gen", "ve"):
+                setattr(self.model, part, getattr(self.model, part).to(dev))
+            if getattr(self.model, "conds", None) is not None:
+                self.model.conds = self.model.conds.to(dev)
+            self.model.device = dev
+        else:
+            self.model = ChatterboxTTS.from_pretrained(device=dev)
         import inspect
         try:
             self._kw = set(inspect.signature(self.model.generate).parameters)
@@ -306,7 +384,8 @@ class Chatterbox:
             self._kw = set()
         print("chatterbox generate 支持的参数: %s" % sorted(self._kw), flush=True)
         wm = self._watermark_state()
-        STATE.update(device=dev, sr=getattr(self.model, "sr", None), watermark=wm)
+        set_device(dev)
+        STATE.update(sr=getattr(self.model, "sr", None), watermark=wm)
 
     @staticmethod
     def _watermark_state():
@@ -411,6 +490,10 @@ class CosyVoice:
         sys.path.insert(0, os.path.join(repo, "third_party", "Matcha-TTS"))
         sys.path.insert(0, repo)
         self._patch_torchaudio_load()
+        dev = pick_device()
+        if dev == "xpu":
+            # CosyVoice 在库里把 "cuda" 写死了，Intel 显卡用不上，只能 CPU
+            dev = "cpu"
         from cosyvoice.cli.cosyvoice import AutoModel
         model_dir = os.path.join(repo, "pretrained_models", "Fun-CosyVoice3-0.5B")
         if not os.path.isdir(model_dir):
@@ -420,8 +503,9 @@ class CosyVoice:
         if os.path.exists(cand):
             self.default_ref = cand
             self.default_ref_text = self.DEFAULT_REF_TEXT
-        STATE.update(device="cuda" if torch.cuda.is_available() else "cpu",
-                     sr=getattr(self.model, "sample_rate", None),
+        set_device(dev, None if dev != "cpu" or pick_device() != "xpu" else
+                   "CosyVoice 只能用 NVIDIA / AMD 显卡，Intel 显卡上改用 CPU")
+        STATE.update(sr=getattr(self.model, "sample_rate", None),
                      needs_ref=self.default_ref is None)
 
     @staticmethod
@@ -522,10 +606,10 @@ class Irodori:
         sys.path.insert(0, repo)
         from irodori_tts.inference_runtime import (InferenceRuntime, RuntimeKey, default_runtime_device,
                                                    download_hf_checkpoint)
-        device = default_runtime_device()
+        device = pick_device()
         ckpt = download_hf_checkpoint(IRODORI_MODEL)
         self.runtime = InferenceRuntime.from_key(RuntimeKey(checkpoint=str(ckpt), model_device=str(device), codec_device=str(device)))
-        STATE.update(device=str(device))
+        set_device(str(device))
 
     def _req(self, text, caption, refs, duration_scale, seed, want_speaker, want_caption):
         """照 infer.py 的写法组装一个请求。refs 是参考音频路径列表。"""
@@ -558,11 +642,7 @@ class Irodori:
                 if len(group) == 1:
                     raise
                 print("BATCH fallback (%s: %s)，改成逐句" % (type(e).__name__, e), flush=True)
-                try:
-                    import torch
-                    torch.cuda.empty_cache()
-                except Exception:
-                    pass
+                empty_cache()
                 batch = 1
                 continue
             i += len(group)
@@ -623,7 +703,7 @@ def load():
         ENGINE.load()
         STATE["load_seconds"] = round(time.time() - t0, 1)
         STATE["ready"] = True
-        print("LOADED device=%s in %ss" % (STATE["device"], STATE["load_seconds"]), flush=True)
+        print("LOADED device=%s (%s) in %ss" % (STATE["device"], STATE["gpu"], STATE["load_seconds"]), flush=True)
     except Exception as e:
         import traceback
         traceback.print_exc()
@@ -640,7 +720,7 @@ if args.selftest:
     except Exception:
         traceback.print_exc()
         sys.exit(1)
-    print("LOADED device=%s" % STATE["device"], flush=True)
+    print("LOADED device=%s (%s)" % (STATE["device"], STATE["gpu"]), flush=True)
     try:
         audio, sr = ENGINE.synth(req)
     except Exception:

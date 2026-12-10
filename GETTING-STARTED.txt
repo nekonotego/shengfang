@@ -38,9 +38,10 @@ faster", or "quieter". It supports 18 Chinese dialects.
 What it needs
 -------------
 Windows 10 / 11 and an NVIDIA card with CUDA 12.8 support. 8 GB of VRAM is
-enough, because only one engine stays loaded at a time. Without a GPU you still
-get Kokoro for quick previews, but it does not sound like a person — which is the
-whole reason the other engines are here.
+enough, because only one engine stays loaded at a time. AMD Radeon and Intel Arc
+cards are experimental: the setup picks the right PyTorch for them, but they have
+not been tested on real hardware yet. Without a GPU the engines run on the CPU:
+same voices, but one to two minutes per line.
 
 All four engines installed take about 23 GB, models included.
 

@@ -5,8 +5,8 @@
 引擎（全部免费、本地运行）：
 - Kokoro v1.0（ONNX）  日语 / 英语，内置，CPU 即可
 - AivisSpeech          日语，更自然；需要另外打开 AivisSpeech 应用（本程序通过它的本地接口调用）
-- Qwen3-TTS            日语 / 英语，需要 NVIDIA 显卡；先运行 setup_qwen 安装
-- Irodori-TTS          日语（带笑声、叹气等表现），需要 NVIDIA 显卡；先运行 setup_irodori 安装
+- Qwen3-TTS            日语 / 英语，建议用显卡（NVIDIA 正式支持，AMD / Intel 实验性）；先运行 setup_qwen 安装
+- Irodori-TTS          日语（带笑声、叹气等表现），建议用显卡；先运行 setup_irodori 安装
 """
 import atexit
 import base64
@@ -539,7 +539,8 @@ def worker_status(name: str) -> dict:
         st["adopted"] = adopted
         try:
             r = http_json(worker_url(name), timeout=2)
-            st.update(ready=r["ready"], error=r["error"], device=r["device"], load_seconds=r.get("load_seconds"))
+            st.update(ready=r["ready"], error=r["error"], device=r["device"], gpu=r.get("gpu"),
+                      load_seconds=r.get("load_seconds"))
             # 水印状态：Chatterbox 会报上来。不是"可用"就要让人看见——
             # 文档里承诺了输出带 PerTh 水印，名不副实比没有更糟。
             if r.get("watermark") and r["watermark"] != "可用":
