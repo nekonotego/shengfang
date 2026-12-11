@@ -192,3 +192,71 @@ def test_fix_voice_turns_character_into_clone(env):
     # 已经是克隆了就不再定声
     assert c.post(f"/api/characters/{a}/fix-voice", headers=H,
                   json={"file": "good.wav"}).status_code == 400
+
+
+def _fake_long(app, monkeypatch, calls, seconds=4.0):
+    """让假引擎生成够长（定声要 3 秒以上）。"""
+    def gen(req):
+        calls.append(req)
+        sr = 24000
+        audio = (0.2 * np.sin(2 * np.pi * 220 * np.arange(int(sr * seconds)) / sr)).astype("float32")
+        name = f"long-{len(calls)}-{req.seed}.wav"
+        sf.write(str(app.OUT / name), audio, sr)
+        return {"file": name, "duration": seconds, "seed": req.seed}
+    monkeypatch.setattr(app, "generate_one", gen)
+
+
+def test_qwen_design_voice_needs_fix_before_extra_takes(env, monkeypatch):
+    app, c, calls = env
+    _fake_long(app, monkeypatch, calls)
+    c.post("/api/script/q/import", headers={**H, "X-Lang": "ja-qwen"}, content="Anna: こんにちは。\nKen: やあ。".encode())
+    c.post("/api/script", headers=H, json={"file": "q", "takes": 3, "cast": {
+        "Anna": {"voice": "design:f_calm30", "lang": "ja-qwen"},
+        "Ken": {"voice": "cap:m_calm30", "lang": "ja-irodori"}}})
+    lib = c.get("/api/script/q").json()
+    assert lib["cast"]["Anna"]["drifts"] is True       # Qwen3 描述音色：换种子会换人
+    assert lib["cast"]["Ken"]["drifts"] is False       # Irodori 描述音色：实测不会
+    assert c.post("/api/script/q/generate", headers=H, json={}).status_code == 200
+    wait_job(c, "q")
+    lib = c.get("/api/script/q").json()
+    takes = {ln["speaker"]: len(ln["takes"]) for ln in lib["lines"]}
+    assert takes == {"Anna": 1, "Ken": 3}              # 定声前 Anna 只出 1 版
+    r = c.post("/api/script/q/generate", headers=H, json={"ids": ["anna_001"], "more": 2})
+    assert r.status_code == 400 and "定声" in r.json()["detail"]
+    # 定声：直接选的音色，改的是这个台词库里的分配
+    r = c.post("/api/script/q/fix-voice", headers=H, json={"speaker": "Anna"})
+    assert r.status_code == 200, r.text
+    lib = r.json()["script"]
+    assert lib["cast"]["Anna"]["voice"].startswith("ref:") and lib["cast"]["Anna"]["drifts"] is False
+    assert app.find_clone(lib["cast"]["Anna"]["voice"])["engine"] == "qwen"
+    assert [ln["status"] for ln in lib["lines"] if ln["speaker"] == "Anna"] == ["stale"]
+    assert c.post("/api/script/q/generate", headers=H, json={"ids": ["anna_001"], "more": 2}).status_code == 200
+    wait_job(c, "q")
+
+
+def test_script_fix_voice_needs_a_long_picked_line(env):
+    app, c, calls = env                                  # 默认假引擎只生成 1 秒
+    c.post("/api/script/s/import", headers={**H, "X-Lang": "ja-qwen"}, content="Anna: こんにちは。".encode())
+    a = char(c, "Anna", voice="design:f_calm30", lang="ja-qwen")
+    c.post("/api/script", headers=H, json={"file": "s", "cast": {"Anna": {"character": a}}})
+    r = c.post("/api/script/s/fix-voice", headers=H, json={"speaker": "Anna"})
+    assert r.status_code == 400 and "3 秒" in r.json()["detail"]
+    c.post("/api/script/s/generate", headers=H, json={})
+    wait_job(c, "s")
+    assert c.post("/api/script/s/fix-voice", headers=H, json={"speaker": "Anna"}).status_code == 400
+    assert c.post("/api/script/s/fix-voice", headers=H, json={"speaker": "Nobody"}).status_code == 404
+
+
+def test_script_fix_voice_on_a_character_changes_the_character(env, monkeypatch):
+    app, c, calls = env
+    _fake_long(app, monkeypatch, calls)
+    c.post("/api/script/t/import", headers={**H, "X-Lang": "ja-qwen"}, content="Anna: こんにちは。".encode())
+    a = char(c, "Anna", voice="design:f_calm30", lang="ja-qwen")
+    c.post("/api/script", headers=H, json={"file": "t", "cast": {"Anna": {"character": a}}})
+    c.post("/api/script/t/generate", headers=H, json={})
+    wait_job(c, "t")
+    r = c.post("/api/script/t/fix-voice", headers=H, json={"speaker": "Anna"})
+    assert r.status_code == 200, r.text
+    ch = next(x for x in c.get("/api/characters").json() if x["id"] == a)
+    assert ch["voice"].startswith("ref:") and ch["voice_before_fix"] == "design:f_calm30"
+    assert r.json()["script"]["cast"]["Anna"]["drifts"] is False

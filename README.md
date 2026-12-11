@@ -71,10 +71,12 @@ whose licences allow commercial use; the timeline already has tracks waiting for
   state: to generate, needs redo (the text, the delivery note or the character's voice changed),
   not picked, picked. Generate only what is needed, ask for extra takes of one line, play a line
   between its neighbours, and export the picked takes as a zip with a `manifest.csv`. Lines
-  that are not ready are listed in the zip rather than silently left out. For voices designed
-  from a text description, **Lock voice** turns a picked line into the character's reference
-  clip so later takes stay the same person. `sfbuild.py` does the export from the command line
-  (see below).
+  that are not ready are listed in the zip rather than silently left out. Every line of a
+  character uses the character's seed, so the voice stays the same person from line to line.
+  Extra takes change the seed; with a Qwen3 voice designed from a text description that gives a
+  different person, so those characters get one take until you press **Lock voice**, which turns
+  their longest picked line into a reference clip. `sfbuild.py` does the export from the
+  command line (see below).
 - **Export for a game engine** — convert to what UE5, Unity, Wwise or FMOD expect (sample
   rate, bit depth, mono) and align every clip to one loudness target measured per
   ITU-R BS.1770-4, the same standard those engines use, so nothing needs re-levelling after

@@ -2045,6 +2045,21 @@ def lang_folder(lang_tag: str) -> str:
     return (lang_tag or "xx").split("-")[0] or "xx"
 
 
+def voice_drifts(settings) -> bool:
+    """换种子会不会换成另一个人。
+
+    2026-12-11 在真实引擎上测过（同一句台词换 3 个种子，用说话人向量比较）：
+    Qwen3 用文字描述设计的声音会换人（相似度 0.74–0.77，比克隆音色的最低值 0.84 还低）；
+    Irodori 的预置描述、克隆、Qwen3 内置说话人、Chatterbox、CosyVoice 都不会（0.84–0.95）。
+    同一个种子念不同的台词时，所有声音都还是同一个人——所以台词库每句用角色自己的种子没问题，
+    只有「多出几版」（换种子）对 Qwen3 描述音色会出事。
+    """
+    if not settings:
+        return False
+    engine = ENGINE_LANGS.get(settings.get("lang", ""), (None,))[0]
+    return engine == "qwen" and settings.get("voice", "").split(":")[0] == "design"
+
+
 def annotate(lib: dict) -> dict:
     """给前端：每句加上状态和上下文索引，外加各状态的句数。"""
     fps = {sp: voice_fp(speaker_settings(lib, sp)) for sp in (lib.get("cast") or {})}
@@ -2060,8 +2075,7 @@ def annotate(lib: dict) -> dict:
     cast = {}
     for sp, e in (lib.get("cast") or {}).items():
         s = speaker_settings(lib, sp)
-        cast[sp] = {**e, "assigned": s is not None,
-                    "designed": bool(s) and s.get("voice", "").split(":")[0] in ("design", "cap")}
+        cast[sp] = {**e, "assigned": s is not None, "drifts": voice_drifts(s)}
     out["cast"] = cast
     return out
 
@@ -2273,6 +2287,12 @@ def generate_script(name: str, req: GenerateRequest):
     missing = sorted({ln["speaker"] or "（没写角色名）" for ln in targets if not ln["assigned"]})
     if missing:
         raise HTTPException(400, "这些角色还没选音色：" + "、".join(missing))
+    if req.more:
+        drift = sorted({ln["speaker"] or "（没写角色名）" for ln in targets
+                        if lib["cast"].get(ln["speaker"], {}).get("drifts")})
+        if drift:
+            raise HTTPException(400, "「%s」的声音是 Qwen3 按文字描述设计的，多出的版本会变成另一个人。"
+                                     "先点角色旁边的「定声」，再出多个版本。" % "、".join(drift))
     with _script_lock:
         if _job["running"]:
             raise HTTPException(409, "已经有台词库在生成了")
@@ -2352,6 +2372,8 @@ def _generate_line(file: str, line_id: str, more: int) -> None:
         start, count, reset = len(ln.get("takes") or []), more, False
     else:
         start, count, reset = 0, int(lib.get("takes") or 1), st == "stale"
+        if voice_drifts(settings):
+            count = 1                                # 多出的版本会换人（见 voice_drifts），定声前只出 1 版
     lang = settings.get("lang") or lib.get("lang")
     if lang in ENGINE_LANGS:
         _wait_engine(ENGINE_LANGS[lang][0])
@@ -2467,39 +2489,87 @@ class FixVoiceRequest(BaseModel):
     text: str = Field("", max_length=500)   # 这条说的是什么（克隆时当参考文本）
 
 
+def _make_fixed_clone(p, name: str, engine: str, text: str, tag: str) -> dict:
+    """把一条生成结果存成克隆音色，返回克隆条目。"""
+    REFS.mkdir(exist_ok=True)
+    ref_name = f"fixed-{tag}-{uuid.uuid4().hex[:6]}.wav"
+    shutil.copyfile(p, REFS / ref_name)
+    clones = load_clones()
+    clone = {"id": uuid.uuid4().hex[:10], "name": f"{name}（定声）"[:30], "engine": engine,
+             "files": [ref_name], "ref_text": text.strip(),
+             "seconds": round(sf.info(str(p)).duration, 1), "created": time.strftime("%Y-%m-%d %H:%M")}
+    clones.insert(0, clone)
+    save_clones(clones)
+    return clone
+
+
+def _check_fix_source(p, engine):
+    if not p:
+        raise HTTPException(404, "找不到这条音频")
+    if sf.info(str(p)).duration < 3:
+        raise HTTPException(400, "这条太短了，选一条 3 秒以上的做参考")
+    if engine not in ("irodori", "qwen", "chatterbox", "cosyvoice"):
+        raise HTTPException(400, "这个声音用的引擎不能克隆，没法定声")
+
+
 @app.post("/api/characters/{cid}/fix-voice")
 def fix_voice(cid: str, req: FixVoiceRequest):
     """定声：用一条满意的生成结果做这个角色的参考音频，角色改为克隆。
     之后「谁在说」由这段音频决定，换种子只换说法，所以能放心出多个版本。"""
     p = out_path(req.file)
-    if not p:
-        raise HTTPException(404, "找不到这条音频")
-    if sf.info(str(p)).duration < 3:
-        raise HTTPException(400, "这条太短了，选一条 3 秒以上的做参考")
     with _lock:
         chars = load_characters()
         ch = next((c for c in chars if c["id"] == cid), None)
         if not ch:
             raise HTTPException(404, "没有这个角色")
         engine = ENGINE_LANGS.get(ch.get("lang", ""), (None,))[0]
-        if engine not in ("irodori", "qwen", "chatterbox", "cosyvoice"):
-            raise HTTPException(400, "这个角色用的引擎不能克隆，没法定声")
+        _check_fix_source(p, engine)
         if (ch.get("voice") or "").startswith("ref:"):
             raise HTTPException(400, "这个角色已经是克隆音色了，本来就不会因为换种子而换人")
-        REFS.mkdir(exist_ok=True)
-        ref_name = f"fixed-{cid}-{uuid.uuid4().hex[:6]}.wav"
-        shutil.copyfile(p, REFS / ref_name)
-        clones = load_clones()
-        clone = {"id": uuid.uuid4().hex[:10], "name": f"{ch['name']}（定声）"[:30], "engine": engine,
-                 "files": [ref_name], "ref_text": req.text.strip(),
-                 "seconds": round(sf.info(str(p)).duration, 1), "created": time.strftime("%Y-%m-%d %H:%M")}
-        clones.insert(0, clone)
-        save_clones(clones)
+        clone = _make_fixed_clone(p, ch["name"], engine, req.text, cid)
         ch["voice_before_fix"] = ch.get("voice")
         ch["voice"] = "ref:" + clone["id"]
         ch["instruct"] = ""
         save_characters(chars)
     return ch
+
+
+class ScriptFixRequest(BaseModel):
+    speaker: str = Field("", max_length=40)
+
+
+@app.post("/api/script/{name}/fix-voice")
+def fix_script_voice(name: str, req: ScriptFixRequest):
+    """台词库里的定声：自动挑这个角色已选定的最长一条（至少 3 秒）做参考音频。
+    角色用的是「角色」就改那个角色；直接选的音色就只改这个台词库里的分配。"""
+    lib = annotate(load_script(name))
+    if req.speaker not in lib["cast"]:
+        raise HTTPException(404, "台词库里没有这个角色名")
+    picked = []
+    for ln in lib["lines"]:
+        if ln["speaker"] == req.speaker and ln["status"] == "picked":
+            t = ln["takes"][ln["pick"]]
+            picked.append(((t.get("duration") or 0), t["file"], ln["text"]))
+    picked.sort(reverse=True)
+    if not picked or picked[0][0] < 3:
+        raise HTTPException(400, "先给「%s」生成并选定至少一句 3 秒以上的台词，再定声。" % (req.speaker or "旁白"))
+    _, file, text = picked[0]
+    entry = lib["cast"][req.speaker]
+    if entry.get("character"):
+        fix_voice(entry["character"], FixVoiceRequest(file=file, text=text))
+    else:
+        s = speaker_settings(lib, req.speaker)
+        if not s or s.get("voice", "").startswith("ref:"):
+            raise HTTPException(400, "这个声音已经是克隆音色了，本来就不会因为换种子而换人")
+        engine = ENGINE_LANGS.get(s.get("lang", ""), (None,))[0]
+        p = out_path(file)
+        _check_fix_source(p, engine)
+        clone = _make_fixed_clone(p, req.speaker or "旁白", engine, text, entry.get("code") or "cast")
+        with _script_lock:
+            cur = load_script(name)
+            cur["cast"][req.speaker].update(voice="ref:" + clone["id"], lang=s.get("lang"))
+            save_script(cur)
+    return {"text": text, "script": annotate(load_script(name))}
 
 
 if __name__ == "__main__":

@@ -1576,10 +1576,10 @@ function slRenderCast() {
       title: "新句子的 ID 会用这个代号开头，比如 anna_001。只能用小写英文、数字和下划线。" });
     code.onchange = () => slSaveMeta({ cast: { [n]: { code: code.value } } });
     const kids = [el("span", { className: "who", textContent: n || "（没写角色名）" }), sel, el("span", { className: "muted", textContent: "ID 代号" }), code];
-    if (e.designed && e.character) {
+    if (e.drifts) {
       const fix = el("button", { type: "button", textContent: "定声",
-        title: "这个角色的声音是用文字描述设计的，换种子可能换一个人。定声会把它的一条已选定的台词存成参考音频，之后多出几版也是同一个人。" });
-      fix.onclick = () => slFixVoice(n, e.character);
+        title: "这个声音是 Qwen3 按文字描述设计的：各句都用同一个种子，所以是同一个人；但多出的版本会换种子，会变成另一个人。定声会把它已选定的最长一句存成参考音频，之后多出几版也是同一个人。" });
+      fix.onclick = () => slFixVoice(n);
       kids.push(fix);
     }
     return el("div", { className: "sl-cast" }, ...kids);
@@ -1699,16 +1699,14 @@ async function slPick(id, take, prune) {
   slRender();
 }
 
-async function slFixVoice(speaker, cid) {
-  const mine = sl.lib.lines.filter((x) => x.speaker === speaker && x.status === "picked");
-  const best = mine.map((x) => [x, x.takes[x.pick]]).sort((a, b) => (b[1].duration || 0) - (a[1].duration || 0))[0];
-  if (!best) { $("slMsg").textContent = "先给「" + (speaker || "旁白") + "」生成并选定至少一句（3 秒以上），再定声。"; return; }
+async function slFixVoice(speaker) {
   try {
-    await api("/api/characters/" + encodeURIComponent(cid) + "/fix-voice", "POST", { file: best[1].file, text: best[0].text });
+    const r = await api("/api/script/" + encodeURIComponent(sl.file) + "/fix-voice", "POST", { speaker });
     state.chars = await api("/api/characters");
-    $("slMsg").textContent = "已定声：用「" + best[0].text.slice(0, 20) + "」这一句做参考音频。这个角色之前生成的句子会变成需重做。";
+    await loadVoices();                         // 新的克隆音色要出现在声音列表里
+    $("slMsg").textContent = "已定声：用「" + r.text.slice(0, 20) + "」这一句做参考音频。这个角色之前生成的句子会变成需重做。";
   } catch (e) { $("slMsg").textContent = e.message; }
-  await slLoad(sl.file);
+  await slRefresh();
 }
 
 async function slGenerate(body) {
