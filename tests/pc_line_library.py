@@ -99,10 +99,17 @@ def samples(path):
 
 
 def same_audio(a, b):
+    """逐点一样 → True；只差显卡浮点误差那么一点（最大差不超过 16/32768）也算一样。"""
     sa, sb = samples(a), samples(b)
     if sa is None or sb is None:
         return hashlib.sha1(open(a, "rb").read()).digest() == hashlib.sha1(open(b, "rb").read()).digest()
-    return sa[0][:3] == sb[0][:3] and sa[1] == sb[1]
+    if sa[0][:3] != sb[0][:3] or len(sa[1]) != len(sb[1]):
+        return False
+    if sa[1] == sb[1] or sa[0][1] != 2:
+        return sa[1] == sb[1]
+    import array
+    x, y = array.array("h", sa[1]), array.array("h", sb[1])
+    return max(abs(p - q) for p, q in zip(x, y)) <= 16
 
 
 def audio_path(name):
