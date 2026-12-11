@@ -331,10 +331,56 @@ def run_flow(base):
     call(base, "/api/script/" + LIB, method="DELETE")
 
 
+def run_fix(base):
+    """Qwen3 描述音色：定声前多出版本被拒，定声后多出的版本存到 fix_take*.wav 供比较。"""
+    say("\n== 第三部分：Qwen3 描述音色定声 ==")
+    langs = {l["code"]: l for l in call(base, "/api/voices")["langs"]}
+    if "ja-qwen" not in langs:
+        say("  跳过：没装 Qwen3")
+        return
+    voice = next(v["id"] for v in langs["ja-qwen"]["voices"] if v["id"].startswith("design:"))
+    lib_name = "v02fix"
+    try:
+        call(base, "/api/script/" + lib_name, method="DELETE")
+    except sfbuild.Fail:
+        pass
+    text = "アンナ：駅前のパン屋さん、七時から開いてるから、朝ごはんはそこで買っていこうよ。"
+    call(base, "/api/script/%s/import" % lib_name, text.encode("utf-8"),
+         headers={"Content-Type": "application/octet-stream", "X-Lang": "ja-qwen"})
+    call(base, "/api/script", {"file": lib_name, "cast": {"アンナ": {"voice": voice, "lang": "ja-qwen"}}})
+    lib = call(base, "/api/script/" + lib_name)
+    lid = lib["lines"][0]["id"]
+    if not lib["cast"]["アンナ"].get("drifts"):
+        problem("Qwen3 描述音色应标成 drifts")
+    call(base, "/api/script/%s/generate" % lib_name, {})
+    q = "/api/script/%s/job" % lib_name
+    while call(base, q).get("running"):
+        time.sleep(2)
+    try:
+        call(base, "/api/script/%s/generate" % lib_name, {"ids": [lid], "more": 2})
+        problem("定声前多出版本应被拒")
+    except sfbuild.Fail as e:
+        say("  定声前多出版本被拒：" + str(e)[:40] + "…")
+    r = call(base, "/api/script/%s/fix-voice" % lib_name, {"speaker": "アンナ"})
+    say("  定声：" + r["script"]["cast"]["アンナ"]["voice"])
+    call(base, "/api/script/%s/generate" % lib_name, {})
+    while call(base, q).get("running"):
+        time.sleep(2)
+    call(base, "/api/script/%s/generate" % lib_name, {"ids": [lid], "more": 2})
+    while call(base, q).get("running"):
+        time.sleep(2)
+    lib = call(base, "/api/script/" + lib_name)
+    takes = lib["lines"][0]["takes"]
+    say("  定声后 %d 个版本，种子 %s" % (len(takes), [t["seed"] for t in takes]))
+    for k, t in enumerate(takes, 1):
+        shutil.copyfile(audio_path(t["file"]), os.path.join(OUT, "fix_take%d.wav" % k))
+    call(base, "/api/script/" + lib_name, method="DELETE")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int)
-    ap.add_argument("--only", choices=("identity", "lines", "flow"))
+    ap.add_argument("--only", choices=("identity", "lines", "flow", "fix"))
     a = ap.parse_args()
     try:
         base = sfbuild.find_app(a.port)
@@ -345,6 +391,8 @@ def main():
             run_lines(base)
         if a.only in (None, "flow"):
             run_flow(base)
+        if a.only in (None, "fix"):
+            run_fix(base)
     except sfbuild.Fail as e:
         problem("出错了：%s" % e)
     os.makedirs(OUT, exist_ok=True)
