@@ -109,6 +109,24 @@ def audio_path(name):
     return os.path.join(ROOT, "outputs", name)
 
 
+def ensure_engine(base, engine):
+    """引擎没开就开（声坊会先停掉别的引擎），等到能用。第一次加载可能很久。"""
+    st = call(base, "/api/engine/%s/status" % engine)
+    if st.get("ready"):
+        return
+    say("  启动 %s…" % engine)
+    call(base, "/api/engine/%s/start" % engine, {})
+    end = time.time() + 3600
+    while time.time() < end:
+        time.sleep(3)
+        st = call(base, "/api/engine/%s/status" % engine)
+        if st.get("ready"):
+            return
+        if st.get("error") and not st.get("running"):
+            raise sfbuild.Fail("%s 起不来：%s" % (engine, st["error"]))
+    raise sfbuild.Fail("%s 一小时还没加载好" % engine)
+
+
 # ---------------------------------------------------------------- 同一个人
 def identity_cases(base):
     langs = {l["code"]: l for l in call(base, "/api/voices")["langs"]}
@@ -136,6 +154,7 @@ def identity_cases(base):
         if v and code in ("ja-irodori", "ja-qwen", "en-chatterbox", "zh-cosyvoice"):
             cases.append({"label": "%s · 克隆「%s」" % (l["label"], v["name"]), "lang": code,
                           "voice": v["id"], "voice_name": v["name"]})
+    cases.sort(key=lambda c: c["lang"].split("-")[1])     # 同一引擎的放一起，少切换几次
     return cases
 
 
@@ -145,6 +164,11 @@ def run_identity(base):
     for i, c in enumerate(identity_cases(base)):
         text = LINE[c["lang"][:2]]
         say("- " + c["label"])
+        try:
+            ensure_engine(base, c["lang"].split("-")[1])
+        except sfbuild.Fail as e:
+            problem(str(e))
+            continue
         row = dict(c, takes=[], deterministic=None)
         for seed in SEEDS + (SEEDS[0],):
             t0 = time.time()
