@@ -150,7 +150,7 @@ def check_i18n(src: str) -> None:
     # 而且只比前缀：后端的长句在源码里是相邻字面量拼接的，运行时才是一整串，
     # 整串去源码里搜必然搜不到。
     haystack = src
-    for extra in ("app.py", "tts_worker.py"):
+    for extra in ("app.py", "tts_worker.py", "script_lib.py"):
         f2 = ROOT / extra
         if f2.exists():
             haystack += "\n" + f2.read_text(encoding="utf-8")

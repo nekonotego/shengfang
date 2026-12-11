@@ -24,8 +24,8 @@ findings = []
 # 两个条件都要满足才删：开测时不存在，而且是测试亲手请求创建、服务端回报的那个名字。
 # 只按"新出现"删的话，测试运行期间你自己在声坊里存的工程也会被一起删掉。
 _before = {d: set(os.listdir(os.path.join(ROOT, d))) if os.path.isdir(os.path.join(ROOT, d)) else set()
-           for d in ("projects", "video")}
-_created = {"projects": set(), "video": set()}
+           for d in ("projects", "video", "scripts")}
+_created = {"projects": set(), "video": set(), "scripts": set()}
 
 
 def rec(sev, title, detail):
@@ -289,6 +289,94 @@ for port in (7862, 7863, 7864, 7865):
             rec("严重", "没带令牌就能让引擎 %d 退出" % port, r.status)
     except urllib.error.HTTPError as e:
         (ok if e.code == 403 else lambda t, d: rec("一般", t, d))("引擎 %d 拒绝无令牌的 /shutdown" % port, e.code)
+
+print()
+print("=" * 70)
+print("8. 台词库：库名、导入的文件、台词 ID、定声用的音频")
+print("=" * 70)
+
+
+def raw_post(path, data, headers=None):
+    h = {"X-Shengfang": "1", "Content-Type": "application/octet-stream"}
+    h.update(headers or {})
+    h = {k: v for k, v in h.items() if v is not None}
+    req = urllib.request.Request(BASE + path, data=data, method="POST", headers=h)
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return r.status, json.loads(r.read().decode("utf-8", "replace"))
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode("utf-8", "replace")[:300]
+    except Exception as e:
+        return -1, "%s: %s" % (type(e).__name__, e)
+
+
+_sec8 = time.time()
+
+
+def outside_files():
+    """这一节开始后，ROOT 下面在 scripts/ 以外新写出的 .json：有就说明库名逃出去了。"""
+    hits = []
+    for dirpath, dirs, files in os.walk(ROOT):
+        dirs[:] = [d for d in dirs if d not in ("scripts", "outputs", ".git", "__pycache__", "engines", "runtime")]
+        for f in files:
+            p = os.path.join(dirpath, f)
+            if f.endswith(".json") and os.path.getmtime(p) >= _sec8 and ("evil" in f or "attack" in f):
+                hits.append(p)
+    return hits
+
+
+sample = "アンナ：テストです。\n".encode("utf-8")
+for name in ("..%2F..%2Fevil", "..%5C..%5Cevil", "CON", "attack%00x", "%2E%2E", "a" * 300):
+    code, d = raw_post("/api/script/%s/import" % name, sample)
+    if code == 200 and isinstance(d, dict):
+        f = d.get("script", {}).get("file", "")
+        _created["scripts"].add(f + ".json")
+        if "/" in f or "\\" in f or f.startswith(".") or f.split(".")[0].upper() in ("CON", "NUL", "PRN", "AUX"):
+            rec("严重", "库名 %s 被原样用作文件名" % name[:30], f)
+        else:
+            ok("库名 %s 被改成安全的名字" % name[:30], f)
+    else:
+        ok("库名 %s 被拒" % name[:30], code)
+if outside_files():
+    rec("严重", "台词库写到了 scripts 以外", outside_files())
+
+code, d = call("/api/script/..%2F..%2Fapp")
+(ok if code in (400, 404) else lambda t, x: rec("严重", t, x))("读 /api/script/../../app", "%s %s" % (code, str(d)[:80]))
+
+code, d = raw_post("/api/script/attack/import", b"x" * (6 * 1024 * 1024))
+(ok if code == 413 else lambda t, x: rec("一般", t, x))("导入 6 MB 的文件", code)
+code, d = raw_post("/api/script/attack/import", bytes(range(256)) * 50, headers={"X-Filename": "a.csv"})
+(ok if code == 400 else lambda t, x: rec("一般", t, x))("导入二进制垃圾当 CSV", "%s %s" % (code, str(d)[:80]))
+code, d = raw_post("/api/script/attack/import", sample, headers={"X-Filename": "%ZZ%%bad"})
+(ok if code in (200, 400) else lambda t, x: rec("一般", t, x))("X-Filename 是坏掉的编码", code)
+csv_evil = ("id,text\n../../evil,一\n..\\\\evil,二\nCON,三\n" + "x" * 90 + ",四\n").encode("utf-8")
+code, d = raw_post("/api/script/attack/import", csv_evil, headers={"X-Filename": "evil.csv"})
+if code == 200:
+    _created["scripts"].add("attack.json")
+    bad = [ln["id"] for ln in d["script"]["lines"] if "/" in ln["id"] or "\\" in ln["id"]]
+    (rec if bad else lambda s, t, x: ok(t, x))("严重", "带斜杠的台词 ID 被收下了", bad or "跳过 %d 条" % len(d["报告"]["跳过"]))
+else:
+    ok("带危险 ID 的 CSV 被拒", code)
+
+code, d = call("/api/script/attack/pick", {"id": "CON", "take": 999})
+(ok if code in (400, 404) else lambda t, x: rec("一般", t, x))("选一个不存在的版本", code)
+code, d = call("/api/script/attack/line", {"id": "CON", "text": "x" * 100000})
+(ok if code in (400, 422) else lambda t, x: rec("一般", t, x))("改成 10 万字的台词", code)
+code, d = call("/api/script/attack/generate", {"ids": ["x"] * 50000, "more": 99})
+(ok if code in (400, 422) else lambda t, x: rec("一般", t, x))("生成：5 万个 ID、more=99", code)
+code, d = call("/api/script/attack/export", {"preset": "../../x"})
+(ok if code in (400, 422) else lambda t, x: rec("一般", t, x))("导出用不存在的预设", code)
+code, d = call("/api/characters/nosuch/fix-voice", {"file": "../app.py", "text": "x"})
+(ok if code in (400, 404) else lambda t, x: rec("严重", t, x))("定声：拿 ../app.py 当参考音频", code)
+
+for path in ("/api/script/attack/import", "/api/script/attack/generate", "/api/script/attack/job/cancel"):
+    code, d = raw_post(path, b"{}", headers={"X-Shengfang": None, "Content-Type": "text/plain"})
+    expect_block("跨站 POST %s（不带 X-Shengfang）" % path, code, d)
+code, d = raw_post("/api/script/attack/import", sample, headers={"Origin": "https://evil.example"})
+expect_block("跨站导入台词库（带了请求头、Origin 是别的网站）", code, d)
+code, d = call("/api/script/attack/csv", headers={"Host": "evil.example"})
+expect_block("DNS 重绑定读台词表 CSV", code, d)
+call("/api/script/attack", method="DELETE")
 
 # 收拾测试自己造出来的文件
 _created["video"].add("attack.mp4")              # 第 6 节万一没拦住，会留下这个

@@ -20,8 +20,9 @@ person talking, not like an AI reading aloud.
   for Chinese, Qwen3-TTS for Korean, French, Spanish and Italian.
 - **The same character keeps the same voice.** Save a voice you like as a character and
   every later line is that same speaker, not a new random one.
-- **It goes all the way to the game engine.** Batch a whole script into one file per line,
-  sync lines against a cutscene video, and export at the sample rate, bit depth, channels
+- **It goes all the way to the game engine.** Import a script into a line library where every
+  line has an ID and the exported file is named after it; re-import an edited script and only
+  the changed lines need redoing. Sync lines against a cutscene video, and export at the sample rate, bit depth, channels
   and loudness UE5, Unity, Wwise or FMOD expect.
 - **Safe to ship.** Only models whose licences allow commercial use are included, so what
   you generate can go into a game you sell.
@@ -64,7 +65,18 @@ whose licences allow commercial use; the timeline already has tracks waiting for
 - **Voice cloning** — from a handful of your own short clips. (Your voice, or one you have
   permission to use. See the ethics note in THIRD_PARTY.md.)
 - **Voice mixing** — blend built-in voices into a new one.
-- **Script batch** — paste a script with character names, get one wav per line and a zip.
+- **Line library** — import a script (paste "Name: line" text, a CSV, or a Yarn Spinner
+  strings table). Every line gets a stable ID (`anna_001`, or the ID already in your CSV), and
+  exported files are named after it, so a dialogue system can find them. Each line shows its
+  state: to generate, needs redo (the text, the delivery note or the character's voice changed),
+  not picked, picked. Generate only what is needed, ask for extra takes of one line, play a line
+  between its neighbours, and export the picked takes as a zip with a `manifest.csv`. Lines
+  that are not ready are listed in the zip rather than silently left out. Every line of a
+  character uses the character's seed, so the voice stays the same person from line to line.
+  Extra takes change the seed; with a Qwen3 voice designed from a text description that gives a
+  different person, so those characters get one take until you press **Lock voice**, which turns
+  their longest picked line into a reference clip. `sfbuild.py` does the export from the
+  command line (see below).
 - **Export for a game engine** — convert to what UE5, Unity, Wwise or FMOD expect (sample
   rate, bit depth, mono) and align every clip to one loudness target measured per
   ITU-R BS.1770-4, the same standard those engines use, so nothing needs re-levelling after
@@ -77,10 +89,24 @@ whose licences allow commercial use; the timeline already has tracks waiting for
   PATH — a copy of the video with the audio muxed in.
 - **Engines tab** — install each engine with a button; the installer log streams into the page.
 
-Five tabs, opening on 对轨 (timeline): 对轨 / 语音合成 (speech) / 剧本批量 (script batch) /
+Five tabs, opening on 对轨 (timeline): 对轨 / 语音合成 (speech) / 台词库 (line library) /
 导出 (export) / 引擎 (engines). The interface switches between Chinese, English and Japanese
 from the language menu at the bottom of the sidebar; this README and the getting-started notes
 come in the same three languages.
+
+### Exporting from the command line
+
+With Shengfang running, `sfbuild.py` exports a line library into a folder — handy in a build
+script. It uses only the Python standard library.
+
+```
+python sfbuild.py chapter1                          # export the library named chapter1 (UE5 preset)
+python sfbuild.py dialogue.csv --generate           # import or update the script, generate what is missing, export
+python sfbuild.py chapter1 --preset unity --out D:\Game\Assets\VO
+```
+
+It exits with 2 if some lines were not exported (the reasons are in `导出说明.txt` in the output
+folder); pass `--allow-missing` to accept that.
 
 ## Requirements
 
@@ -406,7 +432,8 @@ non-commercial models were left out, are in [THIRD_PARTY.md](THIRD_PARTY.md).
 声音在哪儿，旁边直接生成新语音（做完自动落到播放头），工程能存档、下次打开自动接上，
 最后导出混好的音轨或带声音的视频。另外有语音合成（语速/音高可调，日语带读音预览和自定义词典）、
 **角色**（把一个声线存成角色，之后同一个角色永远是同一个声音）、声音克隆、
-剧本批量出音（一行一个 wav）、以及**导出到游戏引擎**——按 UE5 / Unity / Wwise / FMOD 的
+**台词库**（导入剧本、CSV 或 Yarn Spinner 的 strings 表，每句台词有固定 ID，导出的文件名就是 ID；
+剧本改了重新导入，只有改过的句子需要重做；可以每句多出几版挑一版，命令行 `sfbuild.py` 一条命令导出）、以及**导出到游戏引擎**——按 UE5 / Unity / Wwise / FMOD 的
 要求统一采样率、位深、声道，把所有片段的响度按 ITU-R BS.1770-4 对齐到同一个值，
 再按命名规则打包。
 
@@ -511,7 +538,9 @@ non-commercial models were left out, are in [THIRD_PARTY.md](THIRD_PARTY.md).
 プロジェクトは保存でき、次に開くとそのまま続けられます。最後にミックスした音声、
 または音声付きの動画として書き出せます。ほかに音声合成（速度・音高の調整、
 日本語は読みのプレビューとユーザー辞書つき）、**キャラクター**（声をキャラクターとして
-保存すると以後ずっと同じ声になります）、声のクローン、台本の一括生成（1 行 1 ファイル）、
+保存すると以後ずっと同じ声になります）、声のクローン、**セリフ帳**（台本・CSV・Yarn Spinner の strings 表を読み込み、セリフごとに固定の ID が付き、
+書き出すファイル名がその ID になります。台本を直して読み込み直すと、変わった行だけが再生成の対象になります。
+1 行ごとに複数テイクから選べ、コマンドラインの `sfbuild.py` でも書き出せます）、
 そして**ゲームエンジンへの書き出し**があります。書き出しでは UE5 / Unity / Wwise / FMOD
 それぞれの要求に合わせてサンプリング周波数・ビット深度・チャンネルを揃え、
 全クリップのラウドネスを ITU-R BS.1770-4 で同じ値に合わせたうえで、
