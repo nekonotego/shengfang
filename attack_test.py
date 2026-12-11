@@ -376,6 +376,17 @@ code, d = raw_post("/api/script/attack/import", sample, headers={"Origin": "http
 expect_block("跨站导入台词库（带了请求头、Origin 是别的网站）", code, d)
 code, d = call("/api/script/attack/csv", headers={"Host": "evil.example"})
 expect_block("DNS 重绑定读台词表 CSV", code, d)
+code, d = call("/api/clone/..%2F..%2Fapp/audio")
+(ok if code in (400, 404) else lambda t, x: rec("严重", t, x))("试听身份音频：clone id 是 ../../app", code)
+code, d = call("/api/script/attack/identity", {"speaker": "nobody"})
+(ok if code in (400, 404) else lambda t, x: rec("一般", t, x))("身份音频：不存在的角色名", code)
+code, d = raw_post("/api/script/attack/identity", b'{"speaker":""}',
+                   headers={"X-Shengfang": None, "Content-Type": "text/plain"})
+expect_block("跨站 POST 身份音频（不带 X-Shengfang）", code, d)
+code, d = raw_post("/api/script/attack/import", sample, headers={"X-Text-Lang": "../../x"})
+(ok if code in (200, 400) else lambda t, x: rec("一般", t, x))("X-Text-Lang 是怪值", code)
+code, d = call("/api/script", {"file": "attack", "add_languages": ["../x"]})
+(ok if code in (400, 404) else lambda t, x: rec("一般", t, x))("加语言：语言代号是 ../x", code)
 call("/api/script/attack", method="DELETE")
 
 # 收拾测试自己造出来的文件
