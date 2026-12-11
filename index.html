@@ -172,6 +172,8 @@ h1{font-size:22px;font-weight:600;letter-spacing:.5px}
   .sl-tools button { min-height:32px; padding:0 10px; font-size:12px; border-radius:16px; }
   .sl-tools button[aria-pressed="true"] { background:var(--accent); color:var(--on-accent); }
   .sl-edit textarea { font-size:14px; padding:8px; }
+  .sl-langs { display:flex; flex-direction:column; gap:4px; }
+  .sl-langs .sl-l { display:grid; grid-template-columns:72px 72px 1fr auto; gap:8px; align-items:center; }
   .sl-cast { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
   .sl-cast .who { min-width:120px; }
   .sl-cast input { width:110px; }
@@ -383,6 +385,11 @@ h1{font-size:22px;font-weight:600;letter-spacing:.5px}
       <button type="button" id="slSaveAs">另存为</button>
       <button type="button" id="slDel">删除</button>
     </div>
+    <div class="row" id="slLangRow" hidden style="align-items:center">
+      <span class="label" style="margin:0">语言</span>
+      <span id="slLangTabs" class="row" style="gap:6px"></span>
+      <select id="slAddLang" aria-label="加一种语言"></select>
+    </div>
     <div class="row" id="slNameRow" hidden style="align-items:center">
       <input id="slName" maxlength="60" placeholder="台词库名字">
       <button type="button" id="slNameOk">确定</button>
@@ -393,6 +400,8 @@ h1{font-size:22px;font-weight:600;letter-spacing:.5px}
       <textarea id="slText" rows="5" placeholder="アンナ：えっと、今日はちょっと寒いね。&#10;ケン：そうだな。コンビニ寄っていくか。&#10;アンナ：賛成。あったかいもの買おう。"></textarea>
       <div class="row" style="align-items:center">
         <button type="button" id="slImport">导入</button>
+        <label for="slTextLang" style="margin:0">这份是</label>
+        <select id="slTextLang"></select>
         <label class="muted" style="margin:0;display:inline-flex;align-items:center;gap:8px">或者选文件 <input type="file" id="slFile" accept=".csv,.tsv,.txt" style="width:auto"></label>
         <button type="button" id="slSample">填入示例</button>
       </div>
@@ -418,6 +427,7 @@ h1{font-size:22px;font-weight:600;letter-spacing:.5px}
         <option value="unpicked">未选定</option><option value="picked">已选定</option><option value="removed">已从剧本删除</option>
       </select>
       <span style="flex:1"></span>
+      <select id="slExportLang" aria-label="导出哪种语言"></select>
       <label for="slPreset" style="margin:0">导出给</label>
       <select id="slPreset"></select>
       <button type="button" id="slExport">导出音频</button>
@@ -1465,9 +1475,19 @@ $("tabExport").onclick = () => setTab("export");
 
 /* ---------- 台词库 ---------- */
 const SL_SAMPLE = "アンナ：えっと、今日はちょっと寒いね。\nケン：そうだな。コンビニ寄っていくか。\nアンナ：賛成。あったかいもの買おう。";
-const SL_LABEL = { todo: "待生成", stale: "需重做", unpicked: "未选定", picked: "已选定", removed: "已从剧本删除" };
+const SL_LABEL = { todo: "待生成", stale: "需重做", unpicked: "未选定", picked: "已选定", removed: "已从剧本删除", notext: "没有译文" };
+const SL_LANG_NAMES = { ja: "日本語", en: "English", zh: "中文", ko: "한국어", fr: "Français", es: "Español", it: "Italiano" };
 const SL_MAX_ROWS = 500;
-const sl = { file: "", lib: null, presets: null, timer: null, audio: null, editing: "", nameMode: "", delArmed: false };
+const sl = { file: "", lib: null, presets: null, timer: null, audio: null, editing: "", nameMode: "", delArmed: false,
+  lang: "" };   /* lang：当前看哪种语言；"*" = 各语言并排 */
+
+/* 当前语言（并排时按原文算）、某句在某种语言下的状态和版本 */
+function slCur() {
+  const langs = sl.lib ? sl.lib.languages : [];
+  return langs.includes(sl.lang) ? sl.lang : (langs[0] || "");
+}
+function slV(ln, L) { return ln.langs[L || slCur()]; }
+function slLangName(code) { return SL_LANG_NAMES[code] || code; }
 
 function slRemember(file) { try { localStorage.setItem("sf.script", file); } catch (e) { /* 存不了就算了 */ } }
 function slRecall() { try { return localStorage.getItem("sf.script") || ""; } catch (e) { return ""; } }
@@ -1497,6 +1517,7 @@ async function slList(want) {
 }
 
 async function slLoad(file) {
+  if (file !== sl.file) sl.lang = "";
   sl.file = file; sl.editing = ""; sl.delArmed = false;
   $("slDel").textContent = "删除";
   if (!file) { sl.lib = null; slRender(); return; }
@@ -1518,7 +1539,46 @@ async function slRefresh() {
 }
 
 function slNeed() {
-  return sl.lib ? sl.lib.counts.todo + sl.lib.counts.stale : 0;
+  if (!sl.lib) return 0;
+  const langs = sl.lang === "*" ? sl.lib.languages : [slCur()];
+  return langs.reduce((n, L) => n + sl.lib.counts_by_lang[L].todo + sl.lib.counts_by_lang[L].stale, 0);
+}
+
+function slRenderLangs() {
+  const lib = sl.lib;
+  const multi = lib && lib.languages.length > 1;
+  $("slLangRow").hidden = !lib;
+  const tabs = [];
+  if (lib) {
+    for (const L of lib.languages) {
+      const b = el("button", { type: "button", textContent: slLangName(L) + (L === lib.languages[0] ? "（原文）" : ""),
+        "aria-pressed": String(sl.lang !== "*" && slCur() === L) });
+      b.onclick = () => { sl.lang = L; sl.editing = ""; slRender(); };
+      tabs.push(b);
+    }
+    if (multi) {
+      const b = el("button", { type: "button", textContent: "各语言并排", "aria-pressed": String(sl.lang === "*"),
+        title: "同一句的各种语言放在一起，连着听，判断是不是同一个人" });
+      b.onclick = () => { sl.lang = "*"; sl.editing = ""; slRender(); };
+      tabs.push(b);
+    }
+  }
+  $("slLangTabs").replaceChildren(...tabs);
+  const rest = Object.keys(SL_LANG_NAMES).filter((c) => !lib || !lib.languages.includes(c));
+  $("slAddLang").replaceChildren(el("option", { value: "", textContent: "＋ 加一种语言" }),
+    ...rest.map((c) => el("option", { value: c, textContent: slLangName(c) })));
+  /* 导入时这份文件是哪种语言；导出时导哪几种 */
+  const langs = lib ? lib.languages : [];
+  const tl = $("slTextLang").value;
+  $("slTextLang").replaceChildren(el("option", { value: "", textContent: "原文" }),
+    ...langs.slice(1).map((c) => el("option", { value: c, textContent: slLangName(c) })));
+  if ([...$("slTextLang").options].some((o) => o.value === tl)) $("slTextLang").value = tl;
+  $("slTextLang").hidden = $("slTextLang").previousElementSibling.hidden = langs.length < 2;
+  const xl = $("slExportLang").value;
+  $("slExportLang").replaceChildren(el("option", { value: "", textContent: "全部语言" }),
+    ...langs.map((c) => el("option", { value: c, textContent: slLangName(c) })));
+  if ([...$("slExportLang").options].some((o) => o.value === xl)) $("slExportLang").value = xl;
+  $("slExportLang").hidden = langs.length < 2;
 }
 
 function slLangLabel(code) {
@@ -1539,15 +1599,23 @@ function slRender() {
   const merge = lib && sl.file !== "_draft";
   $("slImport").textContent = merge ? "更新这个台词库" : "导入";
   $("slImport").title = merge ? "把改过的剧本并进当前台词库：只有改过的句子会变成需重做。要开一份新的，先在上面选「草稿」。" : "";
+  slRenderLangs();
   if (!lib) {
     $("slCast").replaceChildren(el("span", { className: "muted", textContent: "先导入剧本。" }));
     $("slLines").replaceChildren(); $("slCounts").textContent = ""; return;
   }
   $("slTakes").value = String(lib.takes || 1);
-  const c = lib.counts;
-  $("slCounts").textContent = "共 " + lib.lines.length + " 句 · 待生成 " + c.todo + " · 需重做 " + c.stale
-    + " · 未选定 " + c.unpicked + " · 已选定 " + c.picked + (c.removed ? " · 已从剧本删除 " + c.removed : "");
-  $("slGo").textContent = (c.todo + c.stale) ? "生成需要的 " + (c.todo + c.stale) + " 句" : "都生成好了";
+  if (sl.lang === "*") {
+    $("slCounts").textContent = lib.languages.map((L) => slLangName(L) + " " + lib.counts_by_lang[L].picked
+      + "/" + (lib.lines.length - lib.counts_by_lang[L].removed - lib.counts_by_lang[L].notext)).join(" · ");
+  } else {
+    const c = lib.counts_by_lang[slCur()];
+    $("slCounts").textContent = "共 " + lib.lines.length + " 句 · 待生成 " + c.todo + " · 需重做 " + c.stale
+      + " · 未选定 " + c.unpicked + " · 已选定 " + c.picked + (c.removed ? " · 已从剧本删除 " + c.removed : "")
+      + (c.notext ? " · 没有译文 " + c.notext : "");
+  }
+  const need = slNeed();
+  $("slGo").textContent = need ? "生成需要的 " + need + " 句" : "都生成好了";
   slRenderCast();
   slRenderLines();
 }
@@ -1576,6 +1644,31 @@ function slRenderCast() {
       title: "新句子的 ID 会用这个代号开头，比如 anna_001。只能用小写英文、数字和下划线。" });
     code.onchange = () => slSaveMeta({ cast: { [n]: { code: code.value } } });
     const kids = [el("span", { className: "who", textContent: n || "（没写角色名）" }), sel, el("span", { className: "muted", textContent: "ID 代号" }), code];
+    if (lib.languages.length > 1) {
+      if (e.identity) {
+        const play = el("button", { type: "button", textContent: "▶ 身份音频",
+          title: "其他语言都克隆这一段，所以几种语言是同一个人" });
+        play.onclick = () => slPlayUrl("/api/clone/" + encodeURIComponent(e.identity) + "/audio");
+        kids.push(play);
+      }
+      if (!e.identity || !e.voice?.startsWith("ref:")) {
+        const mk = el("button", { type: "button", textContent: e.identity ? "重做身份音频" : "生成身份音频",
+          title: "用原文的声音念一段约 10 秒的句子，存成这个角色的身份音频。原文以外的语言都克隆它。" });
+        mk.onclick = () => slIdentity(n, mk);
+        mk.disabled = !e.assigned;
+        kids.push(mk);
+      }
+      for (const L of lib.languages.slice(1)) {
+        const es = el("select", { "aria-label": slLangName(L), title: "这种语言用哪个引擎克隆身份音频" });
+        const opts = state.langs.filter((x) => x.code.split("-")[0] === L && x.engine !== "kokoro");
+        es.replaceChildren(...opts.map((x) => el("option", { value: x.code, textContent: slLangName(L) + " · " + x.label.split("·").pop().trim() })));
+        if (!opts.length) es.replaceChildren(el("option", { value: "", textContent: slLangName(L) + " ✕" }));
+        if (!opts.length) es.title = "没有装能说这种语言的引擎";
+        es.value = e.engines[L] || "";
+        es.onchange = () => slSaveMeta({ cast: { [n]: { langs: { [L]: es.value } } } });
+        kids.push(es);
+      }
+    }
     if (e.drifts) {
       const fix = el("button", { type: "button", textContent: "定声",
         title: "这个声音是 Qwen3 按文字描述设计的：各句都用同一个种子，所以是同一个人；但多出的版本会换种子，会变成另一个人。定声会把它已选定的最长一句存成参考音频，之后多出几版也是同一个人。" });
@@ -1590,7 +1683,8 @@ function slRenderLines() {
   const lib = sl.lib;
   const f = $("slFilter").value;
   const all = lib.lines;
-  const shown = all.map((ln, i) => [ln, i]).filter(([ln]) => !f || ln.status === f);
+  const shown = all.map((ln, i) => [ln, i]).filter(([ln]) => !f || (sl.lang === "*"
+    ? sl.lib.languages.some((L) => slV(ln, L).status === f) : slV(ln).status === f));
   const rows = shown.slice(0, SL_MAX_ROWS).map(([ln, i]) => slRow(ln, i));
   if (shown.length > SL_MAX_ROWS) rows.push(el("p", { className: "muted", textContent: "只显示了前 " + SL_MAX_ROWS + " 句，用上面的「只看」缩小范围。" }));
   if (!rows.length) rows.push(el("p", { className: "empty", textContent: f ? "没有这个状态的句子。" : "台词库是空的。" }));
@@ -1607,53 +1701,90 @@ function slRenderLines() {
   }
 }
 
+function slEditBox(ln, L) {
+  const primary = L === sl.lib.languages[0];
+  const v = slV(ln, L);
+  const ta = el("textarea", { value: v.text, rows: 2, "aria-label": "台词" });
+  const dir = el("input", { value: ln.direction || "", placeholder: "语气说明（可不填），例如：小声、有点犹豫", style: "width:100%" });
+  const ok = el("button", { type: "button", textContent: "保存" });
+  const no = el("button", { type: "button", textContent: "取消" });
+  ok.onclick = () => slEdit({ id: ln.id, text: ta.value, direction: dir.value, lang: L });
+  no.onclick = () => { sl.editing = ""; slRenderLines(); };
+  return el("div", { className: "sl-edit" }, ta, primary || ln.direction ? dir : "",
+    primary ? "" : el("p", { className: "muted", style: "margin:0", textContent: "语气说明各语言共用；清空译文就回到「没有译文」。" }),
+    el("div", { className: "row" }, ok, no));
+}
+
 function slRow(ln, i) {
-  const st = el("div", {}, el("div", { className: "sl-st " + ln.status, textContent: SL_LABEL[ln.status] }),
+  if (sl.lang === "*") return slRowAll(ln);
+  const L = slCur();
+  const v = slV(ln, L);
+  const st = el("div", {}, el("div", { className: "sl-st " + v.status, textContent: SL_LABEL[v.status] }),
     el("div", { className: "sl-id", textContent: ln.id }));
   let mid;
-  if (sl.editing === ln.id) {
-    const ta = el("textarea", { value: ln.text, rows: 2, "aria-label": "台词" });
-    const dir = el("input", { value: ln.direction || "", placeholder: "语气说明（可不填），例如：小声、有点犹豫", style: "width:100%" });
-    const ok = el("button", { type: "button", textContent: "保存" });
-    const no = el("button", { type: "button", textContent: "取消" });
-    ok.onclick = () => slEdit({ id: ln.id, text: ta.value, direction: dir.value });
-    no.onclick = () => { sl.editing = ""; slRenderLines(); };
-    mid = el("div", { className: "sl-edit" }, ta, dir, el("div", { className: "row" }, ok, no));
+  if (sl.editing === ln.id + "|" + L) {
+    mid = slEditBox(ln, L);
   } else {
-    const p = el("p", { className: "sl-text", title: "点一下修改" }, el("b", { textContent: ln.speaker || "（旁白）" }), ln.text);
-    p.onclick = () => { sl.editing = ln.id; slRenderLines(); };
+    const p = el("p", { className: "sl-text", title: "点一下修改" }, el("b", { textContent: ln.speaker || "（旁白）" }),
+      v.text || el("span", { className: "muted", textContent: "（还没有译文，点一下填）" }));
+    p.onclick = () => { sl.editing = ln.id + "|" + L; slRenderLines(); };
     mid = el("div", {}, p);
     if (ln.direction) mid.append(el("div", { className: "sl-dir", textContent: "语气：" + ln.direction }));
   }
   const tools = el("div", { className: "sl-tools" });
-  (ln.takes || []).forEach((t, k) => {
-    const b = el("button", { type: "button", textContent: String(k + 1), "aria-pressed": String(ln.pick === k),
+  (v.takes || []).forEach((t, k) => {
+    const b = el("button", { type: "button", textContent: String(k + 1), "aria-pressed": String(v.pick === k),
       title: "点一下试听并选定这一版" });
-    b.onclick = async () => { slPlay([t.file]); if (ln.pick !== k) await slPick(ln.id, k); };
+    b.onclick = async () => { slPlay([t.file]); if (v.pick !== k) await slPick(ln.id, k, false, L); };
     tools.append(b);
   });
-  if (ln.takes && ln.takes.length) {
+  if (v.takes && v.takes.length) {
     const ctx = el("button", { type: "button", textContent: "▶ 连上下句", title: "按 上一句 → 这一句 → 下一句 连着播放" });
     ctx.onclick = () => slPlayContext(i);
     tools.append(ctx);
   }
-  if (ln.status !== "removed") {
+  if (v.status !== "removed" && v.status !== "notext") {
     const more = el("button", { type: "button", textContent: "+2 版" });
-    more.onclick = () => slGenerate({ ids: [ln.id], more: 2 });
+    more.onclick = () => slGenerate({ ids: [ln.id], more: 2, langs: [L] });
     tools.append(more);
     const keep = el("button", { type: "button", textContent: ln.keep ? "已锁定" : "锁定", "aria-pressed": String(!!ln.keep),
       title: "锁定后，角色设置改了也不会把这一句标成需重做" });
     keep.onclick = () => slEdit({ id: ln.id, keep: !ln.keep });
     tools.append(keep);
   }
-  if (ln.status === "removed" || ln.takes.length > 1) {
-    const x = el("button", { type: "button", textContent: ln.status === "removed" ? "从台词库删掉" : "只留选中的",
-      title: ln.status === "removed" ? "这一句已经不在剧本里了，把它从台词库里删掉" : "删掉没选中的版本" });
-    x.onclick = () => ln.status === "removed" ? slEdit({ id: ln.id, delete: true })
-      : (ln.pick === null || ln.pick === undefined ? ($("slMsg").textContent = "先点数字选定一版。") : slPick(ln.id, ln.pick, true));
+  if (v.status === "removed" || v.takes.length > 1) {
+    const x = el("button", { type: "button", textContent: v.status === "removed" ? "从台词库删掉" : "只留选中的",
+      title: v.status === "removed" ? "这一句已经不在剧本里了，把它从台词库里删掉" : "删掉没选中的版本" });
+    x.onclick = () => v.status === "removed" ? slEdit({ id: ln.id, delete: true })
+      : (v.pick === null || v.pick === undefined ? ($("slMsg").textContent = "先点数字选定一版。") : slPick(ln.id, v.pick, true, L));
     tools.append(x);
   }
-  return el("div", { className: "sl-line" + (ln.status === "removed" ? " removed" : "") }, st, mid, tools);
+  return el("div", { className: "sl-line" + (v.status === "removed" ? " removed" : "") }, st, mid, tools);
+}
+
+/* 并排：同一句的各种语言一行一种，可以连着听 */
+function slRowAll(ln) {
+  const langs = sl.lib.languages;
+  const removed = slV(ln, langs[0]).status === "removed";
+  const st = el("div", {}, el("div", { className: "sl-id", textContent: ln.id }),
+    el("div", { className: "muted", textContent: ln.speaker || "（旁白）" }));
+  const rows = langs.map((L) => {
+    const v = slV(ln, L);
+    if (sl.editing === ln.id + "|" + L) return slEditBox(ln, L);
+    const t = el("span", { className: "sl-text", title: "点一下修改", style: "cursor:pointer" },
+      v.text || el("span", { className: "muted", textContent: "（还没有译文，点一下填）" }));
+    t.onclick = () => { sl.editing = ln.id + "|" + L; slRenderLines(); };
+    const f = slPickedFile(ln, L);
+    const play = el("button", { type: "button", textContent: "▶", "aria-label": "试听", disabled: !f });
+    play.onclick = () => slPlay([f]);
+    return el("div", { className: "sl-l" }, el("b", { textContent: slLangName(L) }),
+      el("span", { className: "sl-st " + v.status, textContent: SL_LABEL[v.status] }), t, play);
+  });
+  const tools = el("div", { className: "sl-tools" });
+  const all = el("button", { type: "button", textContent: "▶ 连播各语言", title: "按语言顺序连着播放这一句的选定版本" });
+  all.onclick = () => slPlay(langs.map((L) => slPickedFile(ln, L)));
+  tools.append(all);
+  return el("div", { className: "sl-line" + (removed ? " removed" : "") }, st, el("div", { className: "sl-langs" }, ...rows), tools);
 }
 
 function slPlay(files) {
@@ -1669,16 +1800,37 @@ function slPlay(files) {
   next();
 }
 
-function slPickedFile(ln) {
-  if (!ln || !ln.takes || !ln.takes.length) return null;
-  const t = (ln.pick !== null && ln.pick !== undefined) ? ln.takes[ln.pick] : ln.takes[ln.takes.length - 1];
+function slPickedFile(ln, L) {
+  const v = ln && slV(ln, L);
+  if (!v || !v.takes || !v.takes.length) return null;
+  const t = (v.pick !== null && v.pick !== undefined) ? v.takes[v.pick] : v.takes[v.takes.length - 1];
   return t && t.file;
 }
 
+function slPlayUrl(url) {
+  if (sl.audio) sl.audio.pause();
+  sl.audio = new Audio(url);
+  sl.audio.play().catch(() => {});
+}
+
 function slPlayContext(i) {
-  const L = sl.lib.lines.filter((x) => x.status !== "removed");
-  const j = L.indexOf(sl.lib.lines[i]);
-  slPlay([slPickedFile(L[j - 1]), slPickedFile(L[j]), slPickedFile(L[j + 1])]);
+  const L = slCur();
+  const live = sl.lib.lines.filter((x) => !["removed", "notext"].includes(slV(x, L).status));
+  const j = live.indexOf(sl.lib.lines[i]);
+  slPlay([slPickedFile(live[j - 1], L), slPickedFile(live[j], L), slPickedFile(live[j + 1], L)]);
+}
+
+async function slIdentity(speaker, btn) {
+  btn.disabled = true;
+  $("slMsg").textContent = "正在生成「" + (speaker || "旁白") + "」的身份音频…";
+  try {
+    const r = await api("/api/script/" + encodeURIComponent(sl.file) + "/identity", "POST", { speaker });
+    sl.lib = r.script;
+    await loadVoices();
+    $("slMsg").textContent = "身份音频做好了：点「▶ 身份音频」听一下。满意的话，原文以外的语言都会克隆它。";
+    if (r.file) slPlay([r.file]);
+  } catch (e) { $("slMsg").textContent = e.message; }
+  slRender();
 }
 
 async function slSaveMeta(body) {
@@ -1693,8 +1845,8 @@ async function slEdit(body) {
   slRender();
 }
 
-async function slPick(id, take, prune) {
-  try { sl.lib = await api("/api/script/" + encodeURIComponent(sl.file) + "/pick", "POST", { id, take, prune: !!prune }); }
+async function slPick(id, take, prune, lang) {
+  try { sl.lib = await api("/api/script/" + encodeURIComponent(sl.file) + "/pick", "POST", { id, take, prune: !!prune, lang: lang || slCur() }); }
   catch (e) { $("slMsg").textContent = e.message; }
   slRender();
 }
@@ -1732,7 +1884,7 @@ async function slPollJob() {
     sl.timer = setTimeout(slPollJob, 1000);
   } else if (sl.sawRunning) {          // 只报这次看着跑完的任务；打开页面时早已结束的不再报一遍
     sl.sawRunning = false;
-    const failed = (j.failed || []).map((x) => x.id + "：" + x["原因"]).join("；");
+    const failed = (j.failed || []).map((x) => x.id + (x.lang ? "（" + x.lang + "）" : "") + "：" + x["原因"]).join("；");
     $("slMsg").textContent = (j.phase === "已停止" ? "已停止。" : "生成完了。") + (failed ? "失败的句子：" + failed : "");
     await slRefresh();
   }
@@ -1749,7 +1901,8 @@ async function slImport() {
   const target = sl.file || "_draft";
   try {
     const r = await fetch("/api/script/" + encodeURIComponent(target) + "/import", { method: "POST",
-      headers: { ...SF_HEADERS, "X-Filename": encodeURIComponent(name), "X-Lang": sl.lib ? "" : (state.lang || "") }, body });
+      headers: { ...SF_HEADERS, "X-Filename": encodeURIComponent(name), "X-Lang": sl.lib ? "" : (state.lang || ""),
+        "X-Text-Lang": $("slTextLang").value }, body });
     const d = await r.json();
     if (!r.ok) throw new Error(d.detail || "导入失败");
     const rep = d["报告"];
@@ -1765,7 +1918,8 @@ async function slExport() {
   $("slMsg").textContent = "正在导出…";
   try {
     const r = await fetch("/api/script/" + encodeURIComponent(sl.file) + "/export", { method: "POST",
-      headers: { ...SF_HEADERS, "Content-Type": "application/json" }, body: JSON.stringify({ preset: $("slPreset").value }) });
+      headers: { ...SF_HEADERS, "Content-Type": "application/json" },
+      body: JSON.stringify({ preset: $("slPreset").value, langs: $("slExportLang").value ? [$("slExportLang").value] : [] }) });
     if (!r.ok) { const d = await r.json(); throw new Error(d.detail || "导出失败"); }
     const rep = JSON.parse(decodeURIComponent(r.headers.get("X-Export-Report") || "%7B%7D"));
     const blob = await r.blob();
@@ -1806,7 +1960,14 @@ $("slDel").onclick = async () => {
 };
 $("slImport").onclick = slImport;
 $("slSample").onclick = () => { $("slText").value = SL_SAMPLE; };
-$("slGo").onclick = () => slGenerate({});
+$("slGo").onclick = () => slGenerate({ langs: sl.lang === "*" ? [] : [slCur()] });
+$("slAddLang").onchange = async () => {
+  const code = $("slAddLang").value;
+  if (!code) return;
+  await slSaveMeta({ add_languages: [code] });
+  sl.lang = code;
+  slRender();
+};
 $("slStop").onclick = () => api("/api/script/" + encodeURIComponent(sl.file) + "/job/cancel", "POST").catch(() => {});
 $("slTakes").onchange = () => slSaveMeta({ takes: +$("slTakes").value });
 $("slFilter").onchange = slRenderLines;

@@ -325,7 +325,7 @@ def merge(lib: dict, rows: list, fmt: str, source_name: str = "", text_lang: str
 def _merge_ids(lib: dict, items: list, rep: dict, p: str) -> None:
     by_id = {ln["id"]: ln for ln in lib["lines"]}
     has_primary = any(f["lang"] == p and not f.get("empty") for f in items)
-    ids, changed = [], set()
+    ids, changed, created, touched = [], set(), set(), set()
     for f in items:
         ln = by_id.get(f["id"])
         if f["id"] not in ids:
@@ -336,6 +336,7 @@ def _merge_ids(lib: dict, items: list, rep: dict, p: str) -> None:
             ensure_cast(lib, f["speaker"])
             ln = _new_line(f["id"], f)
             by_id[f["id"]] = ln
+            created.add(f["id"])
             rep["新增"] += 1
             continue
         before = json.dumps([ln.get("texts"), ln.get("speaker"), ln.get("direction"), ln.get("group"),
@@ -351,12 +352,12 @@ def _merge_ids(lib: dict, items: list, rep: dict, p: str) -> None:
         ln["removed"] = False
         after = json.dumps([ln.get("texts"), ln.get("speaker"), ln.get("direction"), ln.get("group"),
                             ln.get("removed")], ensure_ascii=False)
-        key = (f["id"], f["lang"])
         if before != after:
-            changed.add(key)
-            rep["改动"] += 1
-        else:
-            rep["不变"] += 1
+            changed.add(f["id"])
+        touched.add(f["id"])
+    # 报告按句算（不按「句 × 语言」）：这次新建的算新增，任何一种语言变了算改动
+    rep["改动"] += len(changed - created)
+    rep["不变"] += len(touched - changed - created)
     present = set(ids)
     rest = [ln for ln in lib["lines"] if ln["id"] not in present]
     for ln in rest:

@@ -1670,6 +1670,18 @@ def audio(filename: str, download: int = 0):
     return FileResponse(path, media_type="audio/wav", filename=filename if download else None)
 
 
+@app.get("/api/clone/{cid}/audio")
+def clone_audio(cid: str):
+    """试听克隆音色的参考音频（台词库里听角色的身份音频用）。只给克隆条目里登记过的文件。"""
+    c = find_clone("ref:" + cid)
+    if not c:
+        raise HTTPException(404, "没有这个克隆音色")
+    path = (REFS / clone_files(c)[0]).resolve()
+    if path.parent != REFS.resolve() or not path.exists():
+        raise HTTPException(404, "参考音频找不到了")
+    return FileResponse(path, media_type="audio/wav")
+
+
 # ---------------------------------------------------------------- 后处理与导出
 
 import audio_post as apx
