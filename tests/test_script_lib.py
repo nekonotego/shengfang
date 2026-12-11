@@ -57,9 +57,9 @@ def test_plain_text_gets_readable_ids_per_speaker():
 def test_inserting_a_plain_line_keeps_existing_ids_and_takes_next_number():
     lib, _ = lib_with(sl.parse_plain("Anna: A.\nAnna: B."), "plain")
     sl.merge(lib, sl.parse_plain("Anna: A.\nAnna: inserted.\nAnna: B."), "plain")
-    ids = {ln["text"]: ln["id"] for ln in lib["lines"]}
+    ids = {ln["texts"]["en"]: ln["id"] for ln in lib["lines"]}
     assert ids == {"A.": "anna_001", "B.": "anna_002", "inserted.": "anna_003"}
-    assert [ln["text"] for ln in lib["lines"]] == ["A.", "inserted.", "B."]
+    assert [ln["texts"]["en"] for ln in lib["lines"]] == ["A.", "inserted.", "B."]
 
 
 def test_deleted_number_is_never_reused():
@@ -72,12 +72,13 @@ def test_deleted_number_is_never_reused():
 def test_reimport_marks_only_the_changed_line_stale():
     lib, _ = lib_with(sl.parse_csv(YARN)[1], "yarn-strings")
     for ln in lib["lines"]:
-        ln["takes"] = [{"file": "x.wav", "seed": 1, "text_fp": sl.text_fp(ln, lib["lang"]), "voice_fp": "v"}]
-        ln["pick"] = 0
+        ln["takes"] = {"en": [{"file": "x.wav", "seed": 1, "text_fp": sl.line_text_fp(lib, ln, "en"),
+                               "voice_fp": "v"}]}
+        ln["pick"] = {"en": 0}
     changed = YARN.replace("Hello there.", "Hello again.")
     rep = sl.merge(lib, sl.parse_csv(changed)[1], "yarn-strings")
     assert rep["改动"] == 1 and rep["不变"] == 2
-    st = {ln["id"]: sl.status(ln, sl.text_fp(ln, lib["lang"]), "v") for ln in lib["lines"]}
+    st = {ln["id"]: sl.line_status(lib, ln, "en", "v") for ln in lib["lines"]}
     assert st == {"line:a1": "stale", "line:a2": "picked", "line:a3": "picked"}
 
 
@@ -158,7 +159,7 @@ SCENE = "Anna: Good morning.\nKen: You're up early.\nAnna: The weather is nice.\
 
 
 def _ids(lib):
-    return [(ln["id"], ln["text"], bool(ln.get("removed"))) for ln in lib["lines"]]
+    return [(ln["id"], ln["texts"]["en"], bool(ln.get("removed"))) for ln in lib["lines"]]
 
 
 def test_plain_reimport_with_an_edited_line_keeps_its_id():
@@ -197,3 +198,114 @@ def test_plain_changed_speaker_is_a_new_line_not_an_edit():
     lib, _ = lib_with(sl.parse_plain(SCENE), "plain")
     rep = sl.merge(lib, sl.parse_plain(SCENE.replace("Anna: The weather", "Ken: The weather")), "plain")
     assert rep["新增"] == 1 and rep["已从剧本删除"] == 1
+
+
+# ---------------- v0.3：多语言 ----------------
+
+def _v02_lib():
+    """v0.2 存下来的单语言台词库（version 1）。"""
+    lib = {"version": 1, "name": "old", "lang": "ja-irodori", "takes": 1, "cast": {}, "source": None,
+           "lines": [{"id": "anna_001", "speaker": "アンナ", "text": "おはよう。", "direction": "", "group": "",
+                      "lang": "", "takes": [], "pick": None, "keep": False, "removed": False}]}
+    ln = lib["lines"][0]
+    old_fp = sl.text_fp(ln, lib["lang"])          # v0.2 的算法
+    ln["takes"] = [{"file": "a.wav", "text_fp": old_fp, "voice_fp": "v"}]
+    ln["pick"] = 0
+    return lib
+
+
+def test_v02_library_upgrades_without_becoming_stale():
+    lib = sl.upgrade(_v02_lib())
+    ln = lib["lines"][0]
+    assert lib["languages"] == ["ja"] and ln["texts"] == {"ja": "おはよう。"}
+    assert ln["takes"]["ja"][0]["file"] == "a.wav" and ln["pick"] == {"ja": 0}
+    assert sl.line_status(lib, ln, "ja", "v") == "picked"
+    assert sl.upgrade(lib) is lib and lib["languages"] == ["ja"]      # 再升级一次不变
+
+
+MULTI = ("id,speaker,text_ja,text_en,direction\n"
+         "anna_001,アンナ,おはよう。,Morning.,小声で\n"
+         "anna_002,アンナ,行こう。,,\n")
+
+
+def test_multilang_csv_fills_each_language_and_keeps_blanks_untranslated():
+    lib = sl.upgrade(sl.new_library("t", "ja-irodori"))
+    fmt, rows = sl.parse_any(MULTI.encode("utf-8"), "loc.csv")
+    assert fmt == "csv-multi"
+    rep = sl.merge(lib, rows, fmt)
+    assert rep["新增"] == 2 and rep["跳过"] == []
+    assert lib["languages"] == ["ja", "en"]
+    a1, a2 = lib["lines"]
+    assert a1["texts"] == {"ja": "おはよう。", "en": "Morning."} and a1["direction"] == "小声で"
+    assert a2["texts"] == {"ja": "行こう。"}
+    assert sl.line_status(lib, a2, "en", "v") == "notext"
+    assert sl.line_status(lib, a2, "ja", "v") == "todo"
+
+
+def _picked_all(lib):
+    for ln in lib["lines"]:
+        for lang, text in ln["texts"].items():
+            ln["takes"][lang] = [{"file": "x.wav", "text_fp": sl.line_text_fp(lib, ln, lang), "voice_fp": "v"}]
+            ln["pick"][lang] = 0
+
+
+def test_changing_the_english_text_only_makes_english_stale():
+    lib = sl.upgrade(sl.new_library("t", "ja-irodori"))
+    sl.merge(lib, sl.parse_any(MULTI.encode("utf-8"), "loc.csv")[1], "csv-multi")
+    _picked_all(lib)
+    rep = sl.merge(lib, sl.parse_any(MULTI.replace("Morning.", "Good morning.").encode("utf-8"), "loc.csv")[1],
+                   "csv-multi")
+    assert rep["改动"] == 1
+    a1 = lib["lines"][0]
+    assert sl.line_status(lib, a1, "en", "v") == "stale"
+    assert sl.line_status(lib, a1, "ja", "v") == "picked"
+
+
+def test_changing_the_direction_makes_every_language_stale():
+    lib = sl.upgrade(sl.new_library("t", "ja-irodori"))
+    sl.merge(lib, sl.parse_any(MULTI.encode("utf-8"), "loc.csv")[1], "csv-multi")
+    _picked_all(lib)
+    sl.merge(lib, sl.parse_any(MULTI.replace("小声で", "大声で").encode("utf-8"), "loc.csv")[1], "csv-multi")
+    a1 = lib["lines"][0]
+    assert [sl.line_status(lib, a1, x, "v") for x in ("ja", "en")] == ["stale", "stale"]
+
+
+def test_translated_yarn_table_does_not_rename_speakers_or_wipe_directions():
+    ja = ("language,id,text,file,node,line_number,lock,comment\n"
+          "ja,line:a1,アンナ: こんにちは。,c.yarn,Start,3,x,小声で\n")
+    en = ("language,id,text,file,node,line_number,lock,comment\n"
+          "en,line:a1,Anna: Hello.,c.yarn,Start,3,x,\n")
+    lib = sl.upgrade(sl.new_library("t", "ja-irodori"))
+    sl.merge(lib, sl.parse_csv(ja)[1], "yarn-strings")
+    rep = sl.merge(lib, sl.parse_csv(en)[1], "yarn-strings")
+    ln = lib["lines"][0]
+    assert rep["改动"] == 1 and rep["已从剧本删除"] == 0
+    assert ln["speaker"] == "アンナ" and ln["direction"] == "小声で"
+    assert ln["texts"] == {"ja": "こんにちは。", "en": "Hello."}
+    assert "Anna" not in lib["cast"]                    # 译名没有变成新角色
+
+
+def test_plain_text_can_only_import_the_original_language():
+    lib = sl.upgrade(sl.new_library("t", "ja-irodori"))
+    sl.merge(lib, sl.parse_plain("アンナ：おはよう。"), "plain")
+    with pytest.raises(sl.ScriptError):
+        sl.merge(lib, sl.parse_plain("Anna: Morning."), "plain", text_lang="en")
+
+
+def test_single_language_csv_with_a_chosen_language():
+    lib = sl.upgrade(sl.new_library("t", "ja-irodori"))
+    sl.merge(lib, sl.parse_any(MULTI.encode("utf-8"), "loc.csv")[1], "csv-multi")
+    sl.merge(lib, sl.parse_csv("id,text\nanna_001,早上好。\nanna_002,走吧。\n")[1], "csv", text_lang="zh")
+    assert lib["languages"] == ["ja", "en", "zh"]
+    assert lib["lines"][1]["texts"]["zh"] == "走吧。"
+    assert not any(ln["removed"] for ln in lib["lines"])
+
+
+def test_translator_table_round_trip():
+    lib = sl.upgrade(sl.new_library("t", "ja-irodori"))
+    sl.merge(lib, sl.parse_any(MULTI.encode("utf-8"), "loc.csv")[1], "csv-multi")
+    table = sl.to_csv(lib)
+    assert table.splitlines()[0].lstrip("﻿") == "id,speaker,text_ja,text_en,direction,group"
+    filled = table.replace("anna_002,アンナ,行こう。,,", "anna_002,アンナ,行こう。,Let's go.,")
+    rep = sl.merge(lib, sl.parse_any(filled.encode("utf-8"), "loc.csv")[1], "csv-multi")
+    assert lib["lines"][1]["texts"]["en"] == "Let's go." and rep["改动"] == 1

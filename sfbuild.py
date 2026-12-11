@@ -8,6 +8,7 @@
     python sfbuild.py 第一章                       # 导出名叫「第一章」的台词库
     python sfbuild.py dialogue.csv --generate     # 先导入/更新剧本，把缺的句子生成完，再导出
     python sfbuild.py 第一章 --preset unity --out D:\\Game\\Assets\\VO
+    python sfbuild.py 第一章 --langs ja,en           # 多语言台词库只导出其中几种
 
 导出的规则和界面上「导出音频」一样：只导出已选定、而且不需要重做的句子；
 没导出的句子和原因写在输出文件夹里的「导出说明.txt」。
@@ -85,7 +86,8 @@ def import_file(base, path, name, lang):
 def generate(base, file):
     q = urllib.parse.quote(file, safe="")
     lib = request(base, "/api/script/" + q)
-    need = lib["counts"]["todo"] + lib["counts"]["stale"]
+    by_lang = lib.get("counts_by_lang") or {"": lib["counts"]}
+    need = sum(c["todo"] + c["stale"] for c in by_lang.values())
     if not need:
         print("不用生成：没有待生成或需重做的句子。")
         return
@@ -123,6 +125,8 @@ def safe_extract(zf, out):
 def export(base, file, args):
     q = urllib.parse.quote(file, safe="")
     body = {"preset": args.preset, "strip_prefix": not args.keep_prefix}
+    if args.langs:
+        body["langs"] = [x.strip() for x in args.langs.split(",") if x.strip()]
     if args.lufs is not None:
         body["lufs"] = args.lufs
     data, headers = request(base, "/api/script/%s/export" % q, body, raw=True, timeout=600)
@@ -151,6 +155,7 @@ def main(argv=None):
     ap.add_argument("--name", help="导入剧本文件时用的台词库名字（默认用文件名）")
     ap.add_argument("--lang", help="新建台词库时用的语言代码，例如 ja-irodori、en-chatterbox")
     ap.add_argument("--generate", action="store_true", help="导出前先把待生成和需重做的句子生成完")
+    ap.add_argument("--langs", help="只导出这几种语言，逗号分隔，如 ja,en（默认全部）")
     ap.add_argument("--lufs", type=float, help="响度目标，不写就用预设的")
     ap.add_argument("--keep-prefix", action="store_true", help="Yarn 的 ID 保留 line: 前缀（冒号会换成下划线）")
     ap.add_argument("--allow-missing", action="store_true", help="有句子没导出也算成功（退出码 0）")
