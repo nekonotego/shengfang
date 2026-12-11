@@ -340,10 +340,7 @@ def run_fix(base):
         return
     voice = next(v["id"] for v in langs["ja-qwen"]["voices"] if v["id"].startswith("design:"))
     lib_name = "v02fix"
-    try:
-        call(base, "/api/script/" + lib_name, method="DELETE")
-    except sfbuild.Fail:
-        pass
+    cleanup_fix(base, lib_name)                         # 上次没跑完留下的
     text = "アンナ：駅前のパン屋さん、七時から開いてるから、朝ごはんはそこで買っていこうよ。"
     call(base, "/api/script/%s/import" % lib_name, text.encode("utf-8"),
          headers={"Content-Type": "application/octet-stream", "X-Lang": "ja-qwen"})
@@ -374,7 +371,19 @@ def run_fix(base):
     say("  定声后 %d 个版本，种子 %s" % (len(takes), [t["seed"] for t in takes]))
     for k, t in enumerate(takes, 1):
         shutil.copyfile(audio_path(t["file"]), os.path.join(OUT, "fix_take%d.wav" % k))
-    call(base, "/api/script/" + lib_name, method="DELETE")
+    cleanup_fix(base, lib_name)
+
+
+def cleanup_fix(base, lib_name="v02fix"):
+    """删掉测试用的台词库和定声时生成的克隆音色。"""
+    try:
+        lib = call(base, "/api/script/" + lib_name)
+        voice = lib["cast"].get("アンナ", {}).get("voice", "")
+        if voice.startswith("ref:"):
+            call(base, "/api/clone?id=" + voice[4:], method="DELETE")
+        call(base, "/api/script/" + lib_name, method="DELETE")
+    except sfbuild.Fail:
+        pass
 
 
 def main():
