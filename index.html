@@ -1486,12 +1486,14 @@ async function slInit() {
 async function slList(want) {
   let items = [];
   try { items = await api("/api/scripts"); } catch (e) { $("slMsg").textContent = e.message; return; }
-  const opts = items.map((x) => el("option", { value: x.file, textContent: (x.draft ? "草稿" : x.name) + "（" + x.lines + " 句）" }));
-  if (!opts.length) opts.push(el("option", { value: "", textContent: "还没有台词库：导入后会自动建一个草稿" }));
+  /* 草稿一直在列表里：选它再粘贴，就是从头开一份新的，不会并进别的台词库 */
+  if (!items.some((x) => x.draft)) items.unshift({ file: "_draft", draft: true, lines: 0, empty: true });
+  const opts = items.map((x) => el("option", { value: x.file,
+    textContent: x.empty ? "草稿（空）" : (x.draft ? "草稿" : x.name) + "（" + x.lines + " 句）" }));
   $("slPick").replaceChildren(...opts);
-  const pick = items.find((x) => x.file === want) || items[0];
-  $("slPick").value = pick ? pick.file : "";
-  await slLoad(pick ? pick.file : "");
+  const pick = items.find((x) => x.file === want) || items.find((x) => !x.empty) || items[0];
+  $("slPick").value = pick.file;
+  await slLoad(pick.file);
 }
 
 async function slLoad(file) {
@@ -1499,8 +1501,24 @@ async function slLoad(file) {
   $("slDel").textContent = "删除";
   if (!file) { sl.lib = null; slRender(); return; }
   slRemember(file);
-  try { sl.lib = await api("/api/script/" + encodeURIComponent(file)); } catch (e) { sl.lib = null; $("slMsg").textContent = e.message; }
+  await slRefresh();
+}
+
+/* 只重新读数据、重画，不动正在编辑的那句和其他界面状态（生成过程中会反复调用） */
+async function slRefresh() {
+  const file = sl.file;
+  try {
+    const lib = await api("/api/script/" + encodeURIComponent(file));
+    if (sl.file === file) sl.lib = lib;
+  } catch (e) {
+    sl.lib = null;
+    if (file !== "_draft") $("slMsg").textContent = e.message;   // 空草稿还没建文件，不算错
+  }
   slRender();
+}
+
+function slNeed() {
+  return sl.lib ? sl.lib.counts.todo + sl.lib.counts.stale : 0;
 }
 
 function slLangLabel(code) {
@@ -1515,7 +1533,12 @@ function slRender() {
   $("slLangNote").replaceChildren(...(lib
     ? ["这个台词库默认用「", slLangLabel(lib.lang), "」。用角色的话，以角色自己的语言为准。"]
     : (cur0 ? ["新导入的台词库会用「语音合成」页当前选的语言：", cur0.label] : [])));
-  for (const id of ["slSaveAs", "slDel", "slGo", "slExport", "slCsv"]) $(id).disabled = !lib;
+  for (const id of ["slSaveAs", "slDel", "slExport", "slCsv"]) $(id).disabled = !lib;
+  $("slGo").disabled = !slNeed() || !$("slStop").hidden;
+  /* 选着有名字的台词库时，导入 = 把改过的剧本并进来；选着草稿时 = 从头开一份 */
+  const merge = lib && sl.file !== "_draft";
+  $("slImport").textContent = merge ? "更新这个台词库" : "导入";
+  $("slImport").title = merge ? "把改过的剧本并进当前台词库：只有改过的句子会变成需重做。要开一份新的，先在上面选「草稿」。" : "";
   if (!lib) {
     $("slCast").replaceChildren(el("span", { className: "muted", textContent: "先导入剧本。" }));
     $("slLines").replaceChildren(); $("slCounts").textContent = ""; return;
@@ -1531,7 +1554,9 @@ function slRender() {
 
 function slRenderCast() {
   const lib = sl.lib;
-  const names = Object.keys(lib.cast);
+  /* 草稿重新粘贴时会留着以前的角色设置（下次同名角色直接沿用），这里只列剧本里现在有的角色 */
+  const used = new Set(lib.lines.filter((x) => x.status !== "removed").map((x) => x.speaker));
+  const names = Object.keys(lib.cast).filter((n) => used.has(n));
   if (!names.length) { $("slCast").replaceChildren(el("span", { className: "muted", textContent: "先导入剧本。" })); return; }
   const l = state.langs.find((x) => x.code === lib.lang);
   $("slCast").replaceChildren(...names.map((n) => {
@@ -1569,7 +1594,17 @@ function slRenderLines() {
   const rows = shown.slice(0, SL_MAX_ROWS).map(([ln, i]) => slRow(ln, i));
   if (shown.length > SL_MAX_ROWS) rows.push(el("p", { className: "muted", textContent: "只显示了前 " + SL_MAX_ROWS + " 句，用上面的「只看」缩小范围。" }));
   if (!rows.length) rows.push(el("p", { className: "empty", textContent: f ? "没有这个状态的句子。" : "台词库是空的。" }));
+  /* 重画会换掉正在编辑的输入框：先记下里面的字和光标，画完放回去 */
+  const box = $("slLines").querySelector(".sl-edit");
+  const keep = box && [...box.querySelectorAll("textarea, input")].map((x) => x.value);
+  const focusIdx = box ? [...box.querySelectorAll("textarea, input")].indexOf(document.activeElement) : -1;
   $("slLines").replaceChildren(...rows);
+  const nb = keep && $("slLines").querySelector(".sl-edit");
+  if (nb) {
+    const fields = [...nb.querySelectorAll("textarea, input")];
+    fields.forEach((x, k) => { if (keep[k] !== undefined) x.value = keep[k]; });
+    if (focusIdx >= 0 && fields[focusIdx]) fields[focusIdx].focus();
+  }
 }
 
 function slRow(ln, i) {
@@ -1692,17 +1727,18 @@ async function slPollJob() {
   try { j = await api("/api/script/" + encodeURIComponent(sl.file) + "/job"); } catch (e) { return; }
   const running = !!j.running;
   $("slStop").hidden = !running;
-  $("slGo").disabled = running || !sl.lib;
+  $("slGo").disabled = running || !slNeed();
   if (running) {
+    sl.sawRunning = true;
     $("slMsg").textContent = (j.phase || "生成中") + "：" + j.done + " / " + j.total + (j.current ? "（" + j.current + "）" : "");
     sl.timer = setTimeout(slPollJob, 1000);
-  } else if (j.finished && sl.lastFinished !== j.finished) {
-    sl.lastFinished = j.finished;
+  } else if (sl.sawRunning) {          // 只报这次看着跑完的任务；打开页面时早已结束的不再报一遍
+    sl.sawRunning = false;
     const failed = (j.failed || []).map((x) => x.id + "：" + x["原因"]).join("；");
     $("slMsg").textContent = (j.phase === "已停止" ? "已停止。" : "生成完了。") + (failed ? "失败的句子：" + failed : "");
-    await slLoad(sl.file);
+    await slRefresh();
   }
-  if (running && j.done !== sl.lastDone) { sl.lastDone = j.done; slLoad(sl.file); }
+  if (running && j.done !== sl.lastDone) { sl.lastDone = j.done; slRefresh(); }
 }
 
 async function slImport() {
