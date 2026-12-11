@@ -42,6 +42,11 @@ LINE = {"ja": "今日はちょっと寒いけど、駅前のパン屋さんま�
         "en": "It's a little cold today, but shall we walk to the bakery by the station?",
         "zh": "今天有点冷，不过我们还是走到车站旁边的面包店去吧。"}
 
+# 同一个种子、不同台词：台词库里一个角色的每句都用同一个种子，要确认句子之间还是同一个人
+LINES = {"ja": ["おはよう。今日は早いね。", "ちょっと待って、鍵どこに置いたっけ。", "そんなこと、最初から分かってたよ。"],
+         "en": ["Morning. You're up early.", "Wait, where did I put my keys?", "I knew that from the very beginning."],
+         "zh": ["早啊，你今天起得真早。", "等一下，我把钥匙放哪儿了？", "这件事我一开始就知道了。"]}
+
 SCRIPT_JA = """アンナ：おはよう。今日は早いね。
 ケン：目覚ましより先に起きちゃってさ。
 アンナ：珍しい。何かあったの？
@@ -198,6 +203,27 @@ def run_identity(base):
     write_page()
 
 
+def run_lines(base):
+    say("\n== 第一部分 b：同一个种子、不同台词，是不是同一个人 ==")
+    os.makedirs(OUT, exist_ok=True)
+    for i, c in enumerate(identity_cases(base)):
+        say("- " + c["label"])
+        try:
+            ensure_engine(base, c["lang"].split("-")[1])
+        except sfbuild.Fail as e:
+            problem(str(e))
+            continue
+        for k, text in enumerate(LINES[c["lang"][:2]], 1):
+            try:
+                r = call(base, "/api/tts", {"text": text, "lang": c["lang"], "voice": c["voice"],
+                                            "seed": SEEDS[0], "no_history": True})
+            except sfbuild.Fail as e:
+                problem("%s 第 %d 句生成失败：%s" % (c["label"], k, e))
+                break
+            shutil.copyfile(audio_path(r["file"]), os.path.join(OUT, "case%d_line%d.wav" % (i, k)))
+        say("    3 句已生成")
+
+
 def write_page():
     rows = []
     for i, r in enumerate(results["identity"]):
@@ -308,14 +334,16 @@ def run_flow(base):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int)
-    ap.add_argument("--only", choices=("identity", "flow"))
+    ap.add_argument("--only", choices=("identity", "lines", "flow"))
     a = ap.parse_args()
     try:
         base = sfbuild.find_app(a.port)
         say("声坊：" + base)
-        if a.only != "flow":
+        if a.only in (None, "identity"):
             run_identity(base)
-        if a.only != "identity":
+        if a.only in (None, "lines"):
+            run_lines(base)
+        if a.only in (None, "flow"):
             run_flow(base)
     except sfbuild.Fail as e:
         problem("出错了：%s" % e)
