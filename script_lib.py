@@ -32,6 +32,16 @@ SPEAKER_SPLIT = re.compile(r"^([^：:\n]{1,40})[：:]\s*(.+)$", re.S)
 STATUS_LABEL = {"todo": "待生成", "unpicked": "未选定", "picked": "已选定",
                 "stale": "需重做", "removed": "已从剧本删除", "notext": "没有译文"}
 LANG_RE = re.compile(r"^[a-z]{2}$")
+
+# 表演控制（v0.3）：情绪预设、强度、语速；停顿写在台词里，如「待って。[0.5s]行かないで」
+EMOTIONS = ("calm", "happy", "sad", "angry", "scared", "surprised", "tender", "tired", "whisper", "shout")
+# CSV 里也可以写中文或日文的名字
+EMOTION_ALIASES = {"平静": "calm", "开心": "happy", "难过": "sad", "生气": "angry", "害怕": "scared",
+                   "吃惊": "surprised", "温柔": "tender", "疲惫": "tired", "小声": "whisper", "大喊": "shout",
+                   "穏やか": "calm", "嬉しい": "happy", "悲しい": "sad", "怒り": "angry", "怖い": "scared",
+                   "驚き": "surprised", "優しい": "tender", "疲れ": "tired", "ささやき": "whisper", "叫び": "shout"}
+PAUSE_RE = re.compile(r"\[(\d+(?:\.\d+)?)\s*s\]", re.I)
+MAX_PAUSE = 3.0
 TEXT_COL_RE = re.compile(r"^text[_\-]([a-z]{2})$")
 BARE_LANG_COLS = ("ja", "en", "zh", "ko", "fr", "es", "it", "de", "pt", "ru")
 
@@ -110,10 +120,59 @@ def text_fp(line: dict, default_lang: str) -> str:
 
 
 def line_text_fp(lib: dict, ln: dict, lang: str) -> str:
-    """多语言版的文本指纹。原文沿用 v0.2 的算法（语言部分是引擎代号），升级后不变。"""
+    """多语言版的文本指纹。原文沿用 v0.2 的算法（语言部分是引擎代号），升级后不变。
+    设了表演（情绪、强度、语速）才把它算进去——没设的句子指纹和以前一样。"""
     text = (ln.get("texts") or {}).get(lang, "")
     key = (ln.get("fp_lang") or lib.get("lang", "")) if lang == primary(lib) else lang
-    return fp([text, key, ln.get("direction", "")])
+    perf = norm_perf(ln.get("perf"))
+    return fp([text, key, ln.get("direction", "")] + ([perf] if perf else []))
+
+
+def norm_perf(perf) -> dict:
+    """整理表演设定：只留有效的、和默认不同的项。全是默认就返回 {}。"""
+    if not isinstance(perf, dict):
+        return {}
+    out = {}
+    emo = str(perf.get("emotion") or "").strip()
+    emo = EMOTION_ALIASES.get(emo, emo.lower())
+    if emo in EMOTIONS:
+        out["emotion"] = emo
+        try:
+            k = int(perf.get("intensity") or 2)
+        except (TypeError, ValueError):
+            k = 2
+        out["intensity"] = min(3, max(1, k))
+    try:
+        sp = round(float(perf.get("speed") or 1.0), 2)
+    except (TypeError, ValueError):
+        sp = 1.0
+    sp = min(1.25, max(0.8, sp))
+    if abs(sp - 1.0) >= 0.01:
+        out["speed"] = sp
+    return out
+
+
+def split_pauses(text: str) -> list:
+    """按 [0.5s] 切开台词：返回 [(这一段文字, 之后停几秒), ...]。没有停顿标记就是一段。
+    标记前后的空段会合并掉，开头和结尾的停顿也保留（游戏里有时要留气口）。"""
+    parts, pos = [], 0
+    for m in PAUSE_RE.finditer(text):
+        parts.append([text[pos:m.start()].strip(), min(MAX_PAUSE, float(m.group(1)))])
+        pos = m.end()
+    parts.append([text[pos:].strip(), 0.0])
+    out = []
+    lead = 0.0
+    for seg, pause in parts:
+        if not seg:
+            if out:
+                out[-1][1] += pause
+            else:
+                lead += pause
+            continue
+        out.append([seg, pause])
+    if out and lead:
+        out.insert(0, ["", lead])
+    return [(a, min(MAX_PAUSE, b)) for a, b in out] or [(text.strip(), 0.0)]
 
 
 # ---------------- 角色代号和 ID ----------------
@@ -227,6 +286,8 @@ def parse_csv(data):
         raise ScriptError("CSV 至少要有 id 和 text 两列（或者 text_ja、text_en 这样每种语言一列；"
                           "Yarn Spinner 的 strings 表也可以）。现在的列是：" + "、".join(reader.fieldnames))
     get = lambda r, k: _clean(r.get(cols[k])) if k in cols else ""
+    perf_cols = [k for k in ("emotion", "intensity", "speed") if k in cols]
+    perf_of = (lambda r: {"perf": {k: get(r, k) for k in perf_cols}}) if perf_cols else (lambda r: {})
     rows = []
     for r in reader:
         if not any((v or "").strip() for v in r.values() if isinstance(v, str)):
@@ -239,7 +300,7 @@ def parse_csv(data):
                          "lang": get(r, "language")})
             continue
         speaker = get(r, "speaker") or get(r, "character")
-        common = {"id": rid, "group": get(r, "group"), "direction": get(r, "direction")}
+        common = {"id": rid, "group": get(r, "group"), "direction": get(r, "direction"), **perf_of(r)}
         if "text" in cols:
             sp, b2 = (speaker, body) if speaker else split_speaker(body)
             rows.append({**common, "speaker": sp, "text": b2, "lang": get(r, "lang")})
@@ -302,8 +363,11 @@ def merge(lib: dict, rows: list, fmt: str, source_name: str = "", text_lang: str
         if len(text) > MAX_TEXT:
             rep["跳过"].append(f"第 {n} 行：台词超过 {MAX_TEXT} 字")
             continue
-        items.append({"id": rid, "lang": lang, "text": text, "speaker": _clean(row.get("speaker"))[:40],
-                      "direction": _clean(row.get("direction"))[:500], "group": _clean(row.get("group"))[:80]})
+        item = {"id": rid, "lang": lang, "text": text, "speaker": _clean(row.get("speaker"))[:40],
+                "direction": _clean(row.get("direction"))[:500], "group": _clean(row.get("group"))[:80]}
+        if "perf" in row:
+            item["perf"] = norm_perf(row["perf"])
+        items.append(item)
 
     if fmt == "plain":
         items = [f for f in items if not f.get("empty")]
@@ -340,18 +404,22 @@ def _merge_ids(lib: dict, items: list, rep: dict, p: str) -> None:
             rep["新增"] += 1
             continue
         before = json.dumps([ln.get("texts"), ln.get("speaker"), ln.get("direction"), ln.get("group"),
-                             ln.get("removed")], ensure_ascii=False)
+                             ln.get("removed"), ln.get("perf")], ensure_ascii=False)
         ln.setdefault("texts", {})[f["lang"]] = f["text"]
         if f["lang"] == p:
             ensure_cast(lib, f["speaker"])
             ln.update(speaker=f["speaker"], direction=f["direction"], group=f["group"])
+            if "perf" in f:                           # 表里有表演列才动；没有这几列就保留原设定
+                _set_perf(ln, f["perf"])
         else:
             for k in ("direction", "group"):
                 if not ln.get(k) and f[k]:
                     ln[k] = f[k]
+            if f.get("perf") and not ln.get("perf"):
+                _set_perf(ln, f["perf"])
         ln["removed"] = False
         after = json.dumps([ln.get("texts"), ln.get("speaker"), ln.get("direction"), ln.get("group"),
-                            ln.get("removed")], ensure_ascii=False)
+                            ln.get("removed"), ln.get("perf")], ensure_ascii=False)
         if before != after:
             changed.add(f["id"])
         touched.add(f["id"])
@@ -373,9 +441,19 @@ def _merge_ids(lib: dict, items: list, rep: dict, p: str) -> None:
 
 
 def _new_line(rid: str, f: dict) -> dict:
-    return {"id": rid, "speaker": f["speaker"], "texts": {f["lang"]: f["text"]},
-            "direction": f.get("direction", ""), "group": f.get("group", ""),
-            "takes": {}, "pick": {}, "keep": False, "removed": False}
+    ln = {"id": rid, "speaker": f["speaker"], "texts": {f["lang"]: f["text"]},
+          "direction": f.get("direction", ""), "group": f.get("group", ""),
+          "takes": {}, "pick": {}, "keep": False, "removed": False}
+    _set_perf(ln, f.get("perf"))
+    return ln
+
+
+def _set_perf(ln: dict, perf) -> None:
+    p = norm_perf(perf)
+    if p:
+        ln["perf"] = p
+    else:
+        ln.pop("perf", None)
 
 
 def _merge_plain(lib: dict, items: list, rep: dict) -> None:
@@ -512,12 +590,17 @@ def to_csv(lib: dict) -> str:
     buf = io.StringIO()
     w = csv.writer(buf, lineterminator="\n")
     multi = len(langs) > 1
+    has_perf = any(norm_perf(ln.get("perf")) for ln in lib["lines"])
     w.writerow(["id", "speaker", *(["text_" + x for x in langs] if multi else ["text"]),
-                "direction", "group", *([] if multi else ["lang"])])
+                "direction", "group", *([] if multi else ["lang"]),
+                *(["emotion", "intensity", "speed"] if has_perf else [])])
     for ln in lib["lines"]:
         if ln.get("removed"):
             continue
         texts = ln.get("texts") or {}
+        perf = norm_perf(ln.get("perf"))
         w.writerow([ln["id"], ln.get("speaker", ""), *[texts.get(x, "") for x in langs],
-                    ln.get("direction", ""), ln.get("group", ""), *([] if multi else [ln.get("fp_lang", "")])])
+                    ln.get("direction", ""), ln.get("group", ""), *([] if multi else [ln.get("fp_lang", "")]),
+                    *([perf.get("emotion", ""), perf.get("intensity", "") if perf.get("emotion") else "",
+                       perf.get("speed", "")] if has_perf else [])])
     return "\ufeff" + buf.getvalue()     # 带 BOM，Excel 直接打开不乱码

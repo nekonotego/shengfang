@@ -1476,6 +1476,10 @@ $("tabExport").onclick = () => setTab("export");
 /* ---------- 台词库 ---------- */
 const SL_SAMPLE = "アンナ：えっと、今日はちょっと寒いね。\nケン：そうだな。コンビニ寄っていくか。\nアンナ：賛成。あったかいもの買おう。";
 const SL_LABEL = { todo: "待生成", stale: "需重做", unpicked: "未选定", picked: "已选定", removed: "已从剧本删除", notext: "没有译文" };
+const SL_EMO = { calm: "平静", happy: "开心", sad: "难过", angry: "生气", scared: "害怕", surprised: "吃惊",
+  tender: "温柔", tired: "疲惫", whisper: "小声", shout: "大喊" };
+const SL_INT = { 1: "轻", 2: "中", 3: "强" };
+const SL_SPEEDS = [0.8, 0.9, 1, 1.1, 1.25];
 const SL_LANG_NAMES = { ja: "日本語", en: "English", zh: "中文", ko: "한국어", fr: "Français", es: "Español", it: "Italiano" };
 const SL_MAX_ROWS = 500;
 const sl = { file: "", lib: null, presets: null, timer: null, audio: null, editing: "", nameMode: "", delArmed: false,
@@ -1708,9 +1712,28 @@ function slEditBox(ln, L) {
   const dir = el("input", { value: ln.direction || "", placeholder: "语气说明（可不填），例如：小声、有点犹豫", style: "width:100%" });
   const ok = el("button", { type: "button", textContent: "保存" });
   const no = el("button", { type: "button", textContent: "取消" });
-  ok.onclick = () => slEdit({ id: ln.id, text: ta.value, direction: dir.value, lang: L });
+  /* 表演（v0.3）：情绪、强度、语速；各语言共用 */
+  const perf = ln.perf || {};
+  const emo = el("select", { "aria-label": "情绪" });
+  emo.replaceChildren(el("option", { value: "", textContent: "情绪：不设" }),
+    ...Object.entries(SL_EMO).map(([k, t]) => el("option", { value: k, textContent: t })));
+  emo.value = perf.emotion || "";
+  const inten = el("select", { "aria-label": "强度" });
+  inten.replaceChildren(...Object.entries(SL_INT).map(([k, t]) => el("option", { value: k, textContent: t })));
+  inten.value = String(perf.intensity || 2);
+  const spd = el("select", { "aria-label": "语速" });
+  spd.replaceChildren(...SL_SPEEDS.map((x) => el("option", { value: String(x), textContent: "×" + x })));
+  spd.value = String(perf.speed || 1);
+  const support = ((sl.lib.cast[ln.speaker] || {}).perf || {})[L];
+  const hint = support === "no" ? "这个声音不收情绪，只会调语速和停顿。"
+    : support === "intensity" ? "这个声音只能调强度，不分情绪种类。" : "";
+  ok.onclick = () => slEdit({ id: ln.id, text: ta.value, direction: dir.value, lang: L,
+    perf: { emotion: emo.value, intensity: +inten.value, speed: +spd.value } });
   no.onclick = () => { sl.editing = ""; slRenderLines(); };
   return el("div", { className: "sl-edit" }, ta, primary || ln.direction ? dir : "",
+    el("div", { className: "row", style: "align-items:center" }, emo, inten, spd,
+      el("span", { className: "muted", textContent: "停顿：在台词里写 [0.5s]" })),
+    hint ? el("p", { className: "muted", style: "margin:0", textContent: hint }) : "",
     primary ? "" : el("p", { className: "muted", style: "margin:0", textContent: "语气说明各语言共用；清空译文就回到「没有译文」。" }),
     el("div", { className: "row" }, ok, no));
 }
@@ -1730,6 +1753,7 @@ function slRow(ln, i) {
     p.onclick = () => { sl.editing = ln.id + "|" + L; slRenderLines(); };
     mid = el("div", {}, p);
     if (ln.direction) mid.append(el("div", { className: "sl-dir", textContent: "语气：" + ln.direction }));
+    if (ln.perf && (ln.perf.emotion || ln.perf.speed)) mid.append(slPerfChip(ln.perf));
   }
   const tools = el("div", { className: "sl-tools" });
   (v.takes || []).forEach((t, k) => {
@@ -1760,6 +1784,16 @@ function slRow(ln, i) {
     tools.append(x);
   }
   return el("div", { className: "sl-line" + (v.status === "removed" ? " removed" : "") }, st, mid, tools);
+}
+
+/* 句下的小字：开心 · 强 · ×1.1（分成几个文字节点，换界面语言时每段都能整条命中） */
+function slPerfChip(perf) {
+  const bits = [];
+  if (perf.emotion) bits.push(SL_EMO[perf.emotion], SL_INT[perf.intensity || 2]);
+  if (perf.speed) bits.push("×" + perf.speed);
+  const box = el("div", { className: "sl-dir" });
+  bits.forEach((b, k) => { if (k) box.append(" · "); box.append(el("span", { textContent: b })); });
+  return box;
 }
 
 /* 并排：同一句的各种语言一行一种，可以连着听 */

@@ -337,3 +337,58 @@ def test_v02_library_file_still_loads_and_exports(env, monkeypatch):
     assert got["lines"][0]["status"] == "picked" and got["languages"] == ["ja"]
     r = c.post("/api/script/old/export", headers=H, json={"preset": "ue5"})
     assert r.status_code == 200 and "ja/c1_001.wav" in zipfile.ZipFile(io.BytesIO(r.content)).namelist()
+
+
+# ---------------- v0.3：表演控制 ----------------
+
+def test_perf_edit_makes_line_stale_and_reaches_the_engine(env, monkeypatch):
+    app, c, calls = env
+    _fake_long(app, monkeypatch, calls, seconds=1.0)
+    c.post("/api/script/p/import", headers={**H, "X-Lang": "ja-irodori"}, content="Anna: やった。\nKen: うん。".encode())
+    c.post("/api/script", headers=H, json={"file": "p", "cast": {
+        "Anna": {"voice": "cap:f_calm30", "lang": "ja-irodori"},
+        "Ken": {"voice": "default", "lang": "en-chatterbox"}}})
+    c.post("/api/script/p/generate", headers=H, json={})
+    wait_job(c, "p")
+    r = c.post("/api/script/p/line", headers=H, json={"id": "anna_001", "perf": {"emotion": "happy", "intensity": 3, "speed": 1.2}})
+    assert r.json()["lines"][0]["status"] == "stale" and r.json()["lines"][1]["status"] == "picked"
+    c.post("/api/script/p/line", headers=H, json={"id": "ken_001", "perf": {"emotion": "angry", "intensity": 3}})
+    n = len(calls)
+    c.post("/api/script/p/generate", headers=H, json={})
+    wait_job(c, "p")
+    anna, ken = calls[n:]
+    assert "とても嬉しそうに話す。" in anna.instruct and anna.speed == 1.2 and anna.cfg_caption == 4.5
+    assert ken.exaggeration == 1.2 and ken.instruct == ""
+    lib = c.get("/api/script/p").json()
+    assert lib["cast"]["Anna"]["perf"]["ja"] == "yes" and lib["cast"]["Ken"]["perf"]["ja"] == "intensity"
+    # 清掉表演：指纹回到原样，上一版（没有表演时生成的）不算需重做，但现在的版本是带表演生成的
+    r = c.post("/api/script/p/line", headers=H, json={"id": "anna_001", "perf": {}})
+    assert r.json()["lines"][0]["status"] == "stale"
+
+
+def test_qwen_clone_gets_no_emotion_text(env):
+    app, c, calls = env
+    s = {"lang": "ja-qwen", "voice": "ref:abc", "speed": 1.0, "cfg_caption": 3.0}
+    assert app.perf_support(s) == "no"
+    assert app.apply_perf(s, {"emotion": "sad", "intensity": 2})["instruct_extra"] == ""
+    s2 = {"lang": "zh-cosyvoice", "voice": "default", "speed": 1.0}
+    assert app.apply_perf(s2, {"emotion": "shout", "intensity": 3})["instruct_extra"] == "非常大声地说。"
+    s3 = {"lang": "en-qwen", "voice": "design:f_calm30", "speed": 1.0}
+    assert app.apply_perf(s3, {"emotion": "tired", "intensity": 1})["instruct_extra"] == "Speak in a slightly tired tone."
+
+
+def test_pauses_generate_segments_and_join_with_silence(env, monkeypatch):
+    app, c, calls = env
+    _fake_long(app, monkeypatch, calls, seconds=1.0)
+    c.post("/api/script/z/import", headers={**H, "X-Lang": "ja-irodori"}, content="Anna: 待って。[0.5s]行かないで。".encode())
+    c.post("/api/script", headers=H, json={"file": "z", "cast": {"Anna": {"voice": "cap:f_calm30", "lang": "ja-irodori"}}})
+    c.post("/api/script/z/generate", headers=H, json={})
+    wait_job(c, "z")
+    assert [x.text for x in calls] == ["待って。", "行かないで。"]
+    assert calls[0].seed == calls[1].seed                           # 同一个人
+    lib = c.get("/api/script/z").json()
+    take = lib["lines"][0]["takes"][0]
+    assert abs(take["duration"] - 2.5) < 0.05
+    info = sf.info(str(app.OUT / take["file"]))
+    assert abs(info.duration - 2.5) < 0.05
+    assert not (app.OUT / ("long-1-%d.wav" % calls[0].seed)).exists()  # 分段的中间文件删掉了

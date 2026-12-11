@@ -228,6 +228,18 @@ def apply_pitch(audio, sr, semitones, n_fft=2048, hop=512):
     return y.astype(np.float32)
 
 
+def apply_speed(audio, speed):
+    """语速（v0.3）：Irodori 自己按时长缩放，其他引擎生成后变速，音高不变。"""
+    try:
+        speed = float(speed or 1.0)
+    except (TypeError, ValueError):
+        return audio
+    if args.engine == "irodori" or abs(speed - 1.0) < 0.005:
+        return audio
+    import audio_post                                     # 和本文件同目录，只依赖 numpy
+    return audio_post.time_stretch(audio, max(0.5, min(2.0, speed)))
+
+
 def save(audio, sr, tag):
     """audio: 一维 numpy float 数组"""
     import soundfile as sf
@@ -781,6 +793,7 @@ class Handler(BaseHTTPRequestHandler):
             with LOCK:
                 audio, sr = ENGINE.synth(req)
                 audio = apply_pitch(audio, sr, req.get("pitch"))
+                audio = apply_speed(audio, req.get("speed"))
             name, seconds = save(audio, sr, args.engine)
             took = round(time.time() - t0, 1)
             STATE["last_took"] = took

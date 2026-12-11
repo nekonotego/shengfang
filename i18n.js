@@ -490,7 +490,26 @@
     "这种语言用哪个引擎克隆身份音频": "Which engine clones the identity clip for this language",
     "没有装能说这种语言的引擎": "No installed engine speaks this language",
     "身份音频做好了：点「▶ 身份音频」听一下。满意的话，原文以外的语言都会克隆它。": "The identity clip is ready. Click “▶ Identity clip” to listen. If you like it, every language other than the original will clone it.",
-    "这个角色还没有身份音频": "This character has no identity clip yet"
+    "这个角色还没有身份音频": "This character has no identity clip yet",
+    /* v0.3 表演控制 */
+    "情绪": "Emotion",
+    "强度": "Intensity",
+    "情绪：不设": "Emotion: none",
+    "平静": "Calm",
+    "开心": "Happy",
+    "难过": "Sad",
+    "生气": "Angry",
+    "害怕": "Scared",
+    "吃惊": "Surprised",
+    "疲惫": "Tired",
+    "小声": "Whisper",
+    "大喊": "Shout",
+    "轻": "Light",
+    "中": "Medium",
+    "强": "Strong",
+    "停顿：在台词里写 [0.5s]": "Pause: write [0.5s] in the line",
+    "这个声音不收情绪，只会调语速和停顿。": "This voice ignores emotion; only speed and pauses apply.",
+    "这个声音只能调强度，不分情绪种类。": "This voice only takes intensity, not the kind of emotion."
   };
 
   var JA = {
@@ -947,7 +966,26 @@
     "这种语言用哪个引擎克隆身份音频": "この言語で基準音声をクローンするエンジン",
     "没有装能说这种语言的引擎": "この言語を話せるエンジンがインストールされていません",
     "身份音频做好了：点「▶ 身份音频」听一下。满意的话，原文以外的语言都会克隆它。": "基準音声ができました。「▶ 声の基準音声」で聞いてください。よければ、原文以外の言語はすべてこれをクローンします。",
-    "这个角色还没有身份音频": "このキャラクターにはまだ基準音声がありません"
+    "这个角色还没有身份音频": "このキャラクターにはまだ基準音声がありません",
+    /* v0.3 表演控制 */
+    "情绪": "感情",
+    "强度": "強さ",
+    "情绪：不设": "感情：指定なし",
+    "平静": "穏やか",
+    "开心": "嬉しい",
+    "难过": "悲しい",
+    "生气": "怒り",
+    "害怕": "怖がる",
+    "吃惊": "驚き",
+    "疲惫": "疲れ",
+    "小声": "ささやき",
+    "大喊": "叫ぶ",
+    "轻": "弱",
+    "中": "中",
+    "强": "強",
+    "停顿：在台词里写 [0.5s]": "間：セリフに [0.5s] と書く",
+    "这个声音不收情绪，只会调语速和停顿。": "この声は感情を受け付けません。話す速さと間だけが反映されます。",
+    "这个声音只能调强度，不分情绪种类。": "この声は強さだけを反映し、感情の種類は区別しません。"
   };
 
   /* 夹着数字的拼接串没法整串当键（「语音 · 7.4s」里的秒数每次都不一样），

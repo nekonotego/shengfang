@@ -309,3 +309,49 @@ def test_translator_table_round_trip():
     filled = table.replace("anna_002,アンナ,行こう。,,", "anna_002,アンナ,行こう。,Let's go.,")
     rep = sl.merge(lib, sl.parse_any(filled.encode("utf-8"), "loc.csv")[1], "csv-multi")
     assert lib["lines"][1]["texts"]["en"] == "Let's go." and rep["改动"] == 1
+
+
+# ---------------- v0.3：表演控制 ----------------
+
+def test_norm_perf_keeps_only_non_default_values():
+    assert sl.norm_perf({}) == {} and sl.norm_perf(None) == {}
+    assert sl.norm_perf({"emotion": "", "intensity": 3, "speed": 1.0}) == {}
+    assert sl.norm_perf({"emotion": "HAPPY", "intensity": "9", "speed": "2"}) == {"emotion": "happy", "intensity": 3, "speed": 1.25}
+    assert sl.norm_perf({"emotion": "开心"}) == {"emotion": "happy", "intensity": 2}
+    assert sl.norm_perf({"emotion": "nope", "speed": 0.5}) == {"speed": 0.8}
+
+
+def test_perf_changes_the_fingerprint_only_when_set():
+    lib = sl.upgrade(sl.new_library("t", "ja-irodori"))
+    sl.merge(lib, sl.parse_plain("アンナ：おはよう。"), "plain")
+    ln = lib["lines"][0]
+    plain = sl.line_text_fp(lib, ln, "ja")
+    assert plain == sl.text_fp({"text": "おはよう。", "direction": ""}, "ja-irodori")   # 和 v0.2 一样
+    ln["perf"] = {"emotion": "happy", "intensity": 2}
+    assert sl.line_text_fp(lib, ln, "ja") != plain
+    ln["perf"] = {}
+    assert sl.line_text_fp(lib, ln, "ja") == plain
+
+
+def test_split_pauses():
+    assert sl.split_pauses("待って。") == [("待って。", 0.0)]
+    assert sl.split_pauses("待って。[0.5s]行かないで") == [("待って。", 0.5), ("行かないで", 0.0)]
+    assert sl.split_pauses("[1s]あ[0.3s][0.2s]い[9s]") == [("", 1.0), ("あ", 0.5), ("い", 3.0)]
+    assert sl.split_pauses("Wait [1.5 S] no") == [("Wait", 1.5), ("no", 0.0)]
+
+
+def test_perf_columns_round_trip_and_survive_translations():
+    csv_ja = "id,speaker,text,emotion,intensity,speed\nanna_001,アンナ,やった！,开心,3,1.1\nanna_002,アンナ,うん。,,,\n"
+    lib = sl.upgrade(sl.new_library("t", "ja-irodori"))
+    sl.merge(lib, sl.parse_csv(csv_ja)[1], "csv")
+    a1, a2 = lib["lines"]
+    assert a1["perf"] == {"emotion": "happy", "intensity": 3, "speed": 1.1} and "perf" not in a2
+    out = sl.to_csv(lib)
+    assert out.splitlines()[0].lstrip("﻿").endswith("emotion,intensity,speed")
+    assert "happy,3,1.1" in out
+    # 译文表没有表演列：不清掉原文设好的表演
+    sl.merge(lib, sl.parse_csv("id,text\nanna_001,Yes!\nanna_002,Yeah.\n")[1], "csv", text_lang="en")
+    assert lib["lines"][0]["perf"]["emotion"] == "happy"
+    # 原文表没有表演列：也不清
+    sl.merge(lib, sl.parse_csv("id,speaker,text\nanna_001,アンナ,やった！\nanna_002,アンナ,うん。\n")[1], "csv")
+    assert lib["lines"][0]["perf"]["emotion"] == "happy"

@@ -735,6 +735,7 @@ class TTSRequest(BaseModel):
     seed: int | None = None                            # 固定它，说话人就固定
     character: str = ""                                # 角色 id：用它就等于套用整套声线设置
     instruct: str = ""                            # Qwen3-TTS 的语气指示/声音描述，Irodori-TTS 的声音描述
+    exaggeration: float | None = Field(None, ge=0.0, le=2.0)   # 仅 Chatterbox：夸张度（表演强度）
 
 
 class SFXRequest(BaseModel):
@@ -959,6 +960,8 @@ def generate_one(req: TTSRequest) -> dict:
         payload = {"text": apply_dict(text) if lang == "ja" else text, "lang": lang, "voice": voice,
                    "instruct": instruct, "speed": req.speed, "pitch": req.pitch, "seed": seed,
                    "cfg_speaker": req.cfg_speaker, "cfg_caption": req.cfg_caption, **payload_ref}
+        if req.exaggeration is not None:
+            payload["emotion"] = req.exaggeration         # Chatterbox 的 worker 把它当 exaggeration
         try:
             r = http_json(worker_url(engine), data=payload, timeout=7200)
         except urllib.error.HTTPError as e:
@@ -2122,6 +2125,7 @@ def annotate(lib: dict) -> dict:
             per[L] = {"text": v["text"], "takes": v["takes"], "pick": v["pick"], "status": st,
                       "assigned": fps.get((ln.get("speaker"), L)) is not None}
         lines.append({**slib.view(lib, ln, p), "texts": ln.get("texts") or {}, "langs": per,
+                      "perf": slib.norm_perf(ln.get("perf")),
                       "status": per[p]["status"], "assigned": per[p]["assigned"]})
     out["lines"] = lines
     out["counts"] = counts[p]
@@ -2131,7 +2135,8 @@ def annotate(lib: dict) -> dict:
         s = speaker_settings(lib, sp)
         cast[sp] = {**e, "assigned": s is not None, "drifts": voice_drifts(s),
                     "identity": identity_of(lib, sp),
-                    "engines": {L: xlang_engine(lib, sp, L) for L in langs[1:]}}
+                    "engines": {L: xlang_engine(lib, sp, L) for L in langs[1:]},
+                    "perf": {L: perf_support(speaker_settings(lib, sp, L)) for L in langs}}
     out["cast"] = cast
     return out
 
@@ -2283,6 +2288,7 @@ class LineEdit(BaseModel):
     delete: bool = False
     insert_after: str | None = None   # 新建一句：插在这个 ID 后面（id 填 "" 由声坊分配）
     lang: str | None = None           # 改哪种语言的文本；不填就是原文
+    perf: dict | None = None          # 表演（v0.3）：{"emotion", "intensity", "speed"}；{} = 清掉
 
 
 @app.post("/api/script/{name}/line")
@@ -2325,6 +2331,8 @@ def edit_line(name: str, req: LineEdit):
                     slib.ensure_cast(lib, ln["speaker"])
                 if req.keep is not None:
                     ln["keep"] = req.keep
+                if req.perf is not None:
+                    slib._set_perf(ln, req.perf)
         save_script(lib)
     return annotate(load_script(name))
 
@@ -2459,6 +2467,104 @@ def _run_script_job(file: str, plan: list) -> None:
                     finished=time.strftime("%H:%M:%S"))
 
 
+# ---------- 表演控制（v0.3） ----------
+# 同一套设定翻译成各引擎听得懂的形式：Irodori 用日语描述，Qwen3 用中文或英文指示，
+# CosyVoice 用中文指示，Chatterbox 只有「夸张度」。Qwen3 克隆模型不收文字指示。
+PERF_WORDS = {   # 情绪: (日语, 中文, 英文)
+    "calm": ("落ち着いて", "平静", "calm"), "happy": ("嬉しそうに", "开心", "happy"),
+    "sad": ("悲しそうに", "难过", "sad"), "angry": ("怒った様子で", "生气", "angry"),
+    "scared": ("怯えた様子で", "害怕", "scared"), "surprised": ("驚いた様子で", "吃惊", "surprised"),
+    "tender": ("優しく", "温柔", "tender"), "tired": ("疲れた様子で", "疲惫", "tired"),
+    "whisper": ("ささやくように小声で", "小声", "whispering"), "shout": ("大声で叫ぶように", "大声", "shouting"),
+}
+PERF_ADV = {1: ("少し", "有点", "slightly "), 2: ("", "", ""), 3: ("とても", "非常", "very ")}
+CHATTERBOX_EXAG = {1: 0.7, 2: 0.9, 3: 1.2}
+CHATTERBOX_QUIET = {"calm", "tender", "tired", "whisper"}
+
+
+def perf_support(settings) -> str:
+    """这个声音能演多少：yes = 情绪和强度都行；intensity = 只有强度；no = 不收情绪。"""
+    if not settings:
+        return "no"
+    engine = ENGINE_LANGS.get(settings.get("lang", ""), (None,))[0]
+    if engine == "chatterbox":
+        return "intensity"
+    if engine == "qwen" and settings.get("voice", "").startswith("ref:"):
+        return "no"
+    return "yes" if engine in ("irodori", "qwen", "cosyvoice") else "no"
+
+
+def perf_phrase(emotion: str, intensity: int, lang: str) -> str:
+    ja, zh, en = PERF_WORDS[emotion]
+    a_ja, a_zh, a_en = PERF_ADV.get(intensity, PERF_ADV[2])
+    if lang == "ja":
+        return f"{a_ja}{ja}話す。"
+    if lang == "zh":
+        if emotion in ("whisper", "shout"):
+            return f"{a_zh}{zh}地说。"
+        return f"用{a_zh}{zh}的语气说。"
+    if emotion == "whisper":
+        return {1: "Speak softly, almost whispering.", 3: "Speak in a very quiet whisper."}.get(intensity, "Speak in a whisper.")
+    if emotion == "shout":
+        return {1: "Speak loudly, almost shouting.", 3: "Shout at the top of your voice."}.get(intensity, "Shout loudly.")
+    return f"Speak in a {a_en}{en} tone."
+
+
+def apply_perf(settings: dict, perf: dict) -> dict:
+    """返回生成参数的改动：instruct_extra、cfg_caption、speed、exaggeration。"""
+    out = {"instruct_extra": "", "cfg_caption": settings.get("cfg_caption", 3.0),
+           "speed": round(float(settings.get("speed", 1.0)) * float(perf.get("speed", 1.0)), 3),
+           "exaggeration": None}
+    emo = perf.get("emotion")
+    if not emo:
+        return out
+    k = perf.get("intensity", 2)
+    engine = ENGINE_LANGS.get(settings.get("lang", ""), (None,))[0]
+    support = perf_support(settings)
+    if engine == "chatterbox":
+        out["exaggeration"] = 0.35 if emo in CHATTERBOX_QUIET else CHATTERBOX_EXAG.get(k, 0.9)
+    elif support == "yes":
+        lang = slib.lang_code(settings.get("lang"))
+        phrase_lang = "ja" if engine == "irodori" else ("zh" if engine == "cosyvoice" or lang == "zh" else "en")
+        out["instruct_extra"] = perf_phrase(emo, k, phrase_lang)
+        if engine == "irodori":
+            out["cfg_caption"] = min(10.0, max(1.0, out["cfg_caption"] + {1: -0.5, 2: 0.0, 3: 1.5}.get(k, 0)))
+    return out
+
+
+def _synth_with_pauses(kw: dict, text: str) -> dict:
+    """按 [0.5s] 分段生成（同一个种子，所以是同一个人），中间补静音再拼成一个文件。"""
+    parts = slib.split_pauses(text)
+    if len(parts) == 1 and not parts[0][1]:
+        return generate_one(TTSRequest(text=parts[0][0], **kw))
+    chunks, sr, temp = [], None, []
+    for seg, pause in parts:
+        if seg:
+            item = generate_one(TTSRequest(text=seg, **kw))
+            p = out_path(item["file"])
+            temp.append(p)
+            audio, rate = sf.read(str(p), dtype="float32", always_2d=False)
+            if audio.ndim > 1:
+                audio = audio.mean(axis=1)
+            if sr is None:
+                sr = rate
+            elif rate != sr:
+                audio = apx.resample(audio, rate, sr)
+            chunks.append(audio)
+        if pause:
+            chunks.append(np.zeros(int(round(pause * (sr or 24000))), dtype="float32"))
+    sr = sr or 24000
+    audio = np.concatenate(chunks) if chunks else np.zeros(1, dtype="float32")
+    name = f"{time.strftime('%Y%m%d-%H%M%S')}-line-{uuid.uuid4().hex[:10]}.wav"
+    sf.write(str(OUT / name), audio, sr)
+    for p in temp:                                   # 分段的中间文件没用了
+        try:
+            p.unlink()
+        except OSError:
+            pass
+    return {"file": name, "duration": round(len(audio) / sr, 2)}
+
+
 def _generate_line(file: str, line_id: str, lang: str, more: int) -> None:
     with _script_lock:
         lib = load_script(file)
@@ -2485,13 +2591,15 @@ def _generate_line(file: str, line_id: str, lang: str, more: int) -> None:
     for k in range(start, start + count):
         if _job["cancel"]:
             break
-        instruct = " ".join(x for x in (settings.get("instruct", ""), ln.get("direction", "")) if x).strip()
+        perf = apply_perf(settings, slib.norm_perf(ln.get("perf")))
+        instruct = " ".join(x for x in (settings.get("instruct", ""), perf["instruct_extra"],
+                                        ln.get("direction", "")) if x).strip()
         seed = slib.take_seed(settings.get("seed") or 1, k)
-        item = generate_one(TTSRequest(
-            text=v["text"], lang=tag, voice=settings.get("voice", ""), instruct=instruct,
-            speed=settings.get("speed", 1.0), cfg_speaker=settings.get("cfg_speaker", 5.0),
-            cfg_caption=settings.get("cfg_caption", 3.0), pitch=settings.get("pitch", 0.0),
-            seed=seed, no_history=True))
+        item = _synth_with_pauses(dict(
+            lang=tag, voice=settings.get("voice", ""), instruct=instruct,
+            speed=perf["speed"], cfg_speaker=settings.get("cfg_speaker", 5.0),
+            cfg_caption=perf["cfg_caption"], pitch=settings.get("pitch", 0.0),
+            exaggeration=perf["exaggeration"], seed=seed, no_history=True), v["text"])
         new.append({"file": item["file"], "seed": seed, "duration": item.get("duration"),
                     "text_fp": tfp, "voice_fp": vfp, "created": time.strftime("%Y-%m-%d %H:%M")})
     if not new:
