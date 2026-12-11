@@ -10,6 +10,7 @@
 """
 import atexit
 import base64
+import csv
 import io
 import json
 import math
@@ -1589,6 +1590,8 @@ def project_file(name: str):
         raise HTTPException(400, "工程名不能为空")
     if stem == AUTOSAVE.lstrip("._"):      # 用户起名叫 autosave，别和自动存档混
         stem += "-mine"
+    if slib.is_reserved(stem):        # CON、NUL 这类在 Windows 上是设备名
+        stem = "_" + stem
     return PROJECTS / (stem + ".json")
 
 
@@ -1799,6 +1802,42 @@ class ExportRequest(BaseModel):
     start: int = Field(1, ge=0, le=99999)
 
 
+def prepare_export(p, *, mono, trim, rate, lufs, peak, fade_in, fade_out, bits):
+    """按引擎规格处理一个文件：混单声道、掐静音、重采样、响度、淡入淡出、位深。
+    「导出」页和台词库导出共用，保证两边出来的东西一模一样。"""
+    audio, sr = sf.read(str(p), dtype="float64")
+    notes = []
+
+    if mono and audio.ndim == 2:
+        audio = audio.mean(axis=1)
+        notes.append("混成单声道")
+    if trim:
+        audio, (a, b) = apx.trim_silence(audio, sr)
+        if a or b:
+            notes.append(f"掐静音 {a:.0f}/{b:.0f}ms")
+    if rate and rate != sr:
+        audio = apx.resample(audio, sr, rate)
+        notes.append(f"{sr}→{rate} Hz")
+        sr = rate
+    if lufs is not None:
+        audio, info = apx.normalize(audio, sr, target_lufs=lufs, ceiling_db=peak)
+        notes.append(f"{info['响度前']:.1f}→{info['响度后']:.1f} LUFS")
+        if info.get("削顶保护"):
+            notes.append("增益被峰值上限挡住")
+    if fade_in or fade_out:
+        audio = apx.fade(audio, sr, fade_in, fade_out)
+
+    # 位深：PCM 要先夹住，否则溢出会绕回去变成爆音
+    sub = SUBTYPE.get(bits) or SUBTYPE[16]
+    if sub.startswith("PCM"):
+        over = float(np.max(np.abs(audio))) if audio.size else 0.0
+        if over > 1.0:
+            audio = np.clip(audio, -1.0, 1.0)
+            notes.append(f"超出满刻度 {20 * math.log10(over):.1f} dB，已夹住")
+
+    return audio, sr, sub, notes
+
+
 @app.get("/api/export/presets")
 def export_presets():
     return EXPORT_PRESETS
@@ -1826,35 +1865,9 @@ def export_for_engine(req: ExportRequest):
             if not p:
                 report.append({"文件": e.file, "结果": "找不到，跳过"})
                 continue
-            audio, sr = sf.read(str(p), dtype="float64")
-            notes = []
-
-            if mono and audio.ndim == 2:
-                audio = audio.mean(axis=1)
-                notes.append("混成单声道")
-            if req.trim:
-                audio, (a, b) = apx.trim_silence(audio, sr)
-                if a or b:
-                    notes.append(f"掐静音 {a:.0f}/{b:.0f}ms")
-            if rate and rate != sr:
-                audio = apx.resample(audio, sr, rate)
-                notes.append(f"{sr}→{rate} Hz")
-                sr = rate
-            if lufs is not None:
-                audio, info = apx.normalize(audio, sr, target_lufs=lufs, ceiling_db=req.peak)
-                notes.append(f"{info['响度前']:.1f}→{info['响度后']:.1f} LUFS")
-                if info.get("削顶保护"):
-                    notes.append("增益被峰值上限挡住")
-            if req.fade_in or req.fade_out:
-                audio = apx.fade(audio, sr, req.fade_in, req.fade_out)
-
-            # 位深：PCM 要先夹住，否则溢出会绕回去变成爆音
-            sub = SUBTYPE.get(bits) or SUBTYPE[16]
-            if sub.startswith("PCM"):
-                over = float(np.max(np.abs(audio))) if audio.size else 0.0
-                if over > 1.0:
-                    audio = np.clip(audio, -1.0, 1.0)
-                    notes.append(f"超出满刻度 {20 * math.log10(over):.1f} dB，已夹住")
+            audio, sr, sub, notes = prepare_export(p, mono=mono, trim=req.trim, rate=rate, lufs=lufs,
+                                                   peak=req.peak, fade_in=req.fade_in,
+                                                   fade_out=req.fade_out, bits=bits)
 
             fields = {"index": f"{n:03d}", "name": export_name(e.name or p.stem, p.stem),
                       "character": export_name(e.character, "") or "voice",
@@ -1942,6 +1955,551 @@ def regenerate(req: RegenRequest):
         except Exception as e:
             failed.append({"id": h["id"], "原因": f"{type(e).__name__}: {e}"})
     return {"角色": ch["name"], "重做": len(done), "失败": failed, "结果": done}
+
+
+# ---------- 台词库（v0.2） ----------
+# 以台词为单位：每句有 ID、角色、状态和历次版本。纯逻辑在 script_lib.py，这里是读写、生成和导出。
+
+import script_lib as slib  # noqa: E402
+
+SCRIPTS = ROOT / "scripts"
+SCRIPT_DRAFT = "_draft"
+MAX_IMPORT_BYTES = 5 * 1024 * 1024
+_script_lock = threading.Lock()
+_job = {"file": None, "running": False, "total": 0, "done": 0, "failed": [], "current": "",
+        "phase": "", "cancel": False, "started": None, "finished": None}
+
+
+def script_file(name: str) -> Path:
+    """台词库名 -> 文件。草稿走固定路径；用户起的名字净化后撞上草稿就加后缀（同工程存档的教训）。"""
+    if name == SCRIPT_DRAFT:
+        return SCRIPTS / (SCRIPT_DRAFT + ".json")
+    stem = _BADNAME.sub("_", (name or "").strip())[:60].strip("._")
+    if not stem:
+        raise HTTPException(400, "台词库名不能为空")
+    if stem == SCRIPT_DRAFT.lstrip("._"):
+        stem += "-mine"
+    if slib.is_reserved(stem):
+        stem = "_" + stem
+    return SCRIPTS / (stem + ".json")
+
+
+def load_script(name: str) -> dict:
+    f = script_file(name)
+    if not f.exists():
+        raise HTTPException(404, "没有这个台词库")
+    try:
+        lib = json.loads(f.read_text(encoding="utf-8"))
+    except ValueError:
+        raise HTTPException(500, f"{f.name} 坏了，读不出来")
+    if not isinstance(lib, dict) or not isinstance(lib.get("lines"), list):
+        raise HTTPException(500, f"{f.name} 的格式不对")
+    lib["file"] = f.stem
+    return lib
+
+
+def save_script(lib: dict) -> None:
+    lib = dict(lib)
+    f = script_file(lib.pop("file"))
+    lib["saved"] = time.strftime("%Y-%m-%d %H:%M")
+    write_json(f, lib)
+
+
+def speaker_settings(lib: dict, speaker: str):
+    """这个角色名实际用什么设置生成。没分配音色就返回 None。"""
+    entry = (lib.get("cast") or {}).get(speaker) or {}
+    if entry.get("character"):
+        ch = find_character(entry["character"])
+        if not ch:
+            return None
+        s = {k: ch.get(k) for k in ("lang", "voice", "instruct", "speed", "cfg_speaker", "cfg_caption",
+                                    "pitch", "seed")}
+    elif entry.get("voice"):
+        s = {"lang": entry.get("lang") or lib.get("lang"), "voice": entry["voice"], "instruct": "",
+             "speed": 1.0, "cfg_speaker": 5.0, "cfg_caption": 3.0, "pitch": 0.0, "seed": entry.get("seed")}
+    else:
+        return None
+    s = {k: v for k, v in s.items() if v is not None}
+    s.setdefault("seed", entry.get("seed") or 1)
+    return s
+
+
+def voice_fp(settings) -> str | None:
+    """声线指纹：设置 + 克隆参考音频的文件。参考音频换了，声音就变了。"""
+    if settings is None:
+        return None
+    clone = find_clone(settings.get("voice", ""))
+    refs = []
+    if clone:
+        for f in clone_files(clone):
+            try:
+                refs.append([f, (REFS / f).stat().st_size])
+            except OSError:
+                refs.append([f, None])
+    return slib.fp([settings, refs])
+
+
+def lang_folder(lang_tag: str) -> str:
+    if lang_tag in ENGINE_LANGS:
+        return ENGINE_LANGS[lang_tag][1]
+    return (lang_tag or "xx").split("-")[0] or "xx"
+
+
+def annotate(lib: dict) -> dict:
+    """给前端：每句加上状态和上下文索引，外加各状态的句数。"""
+    fps = {sp: voice_fp(speaker_settings(lib, sp)) for sp in (lib.get("cast") or {})}
+    counts = {k: 0 for k in slib.STATUS_LABEL}
+    out = dict(lib)
+    lines = []
+    for ln in lib["lines"]:
+        st = slib.status(ln, slib.text_fp(ln, lib.get("lang", "")), fps.get(ln.get("speaker")))
+        counts[st] += 1
+        lines.append({**ln, "status": st, "assigned": fps.get(ln.get("speaker")) is not None})
+    out["lines"] = lines
+    out["counts"] = counts
+    cast = {}
+    for sp, e in (lib.get("cast") or {}).items():
+        s = speaker_settings(lib, sp)
+        cast[sp] = {**e, "assigned": s is not None,
+                    "designed": bool(s) and s.get("voice", "").split(":")[0] in ("design", "cap")}
+    out["cast"] = cast
+    return out
+
+
+@app.get("/api/scripts")
+def list_scripts():
+    SCRIPTS.mkdir(exist_ok=True)
+    out = []
+    for f in sorted(SCRIPTS.glob("*.json"), key=lambda f: f.stat().st_mtime, reverse=True):
+        try:
+            lib = annotate({**json.loads(f.read_text(encoding="utf-8")), "file": f.stem})
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        out.append({"file": f.stem, "name": lib.get("name") or f.stem, "draft": f.stem == SCRIPT_DRAFT,
+                    "lines": len(lib["lines"]), "counts": lib["counts"], "saved": lib.get("saved")})
+    return out
+
+
+@app.get("/api/script/{name}")
+def get_script(name: str):
+    return annotate(load_script(name))
+
+
+class ScriptMeta(BaseModel):
+    file: str | None = None          # 已有的台词库；不填就新建
+    name: str = Field("", max_length=80)
+    lang: str | None = None
+    takes: int | None = Field(None, ge=1, le=5)
+    cast: dict | None = None         # {剧本角色名: {"character"?, "voice"?, "lang"?, "code"?}}
+    save_as: str | None = None       # 草稿另存为
+
+
+@app.post("/api/script")
+def put_script(req: ScriptMeta):
+    with _script_lock:
+        if req.file:
+            lib = load_script(req.file)
+        else:
+            if not req.name.strip():
+                raise HTTPException(400, "台词库得有名字")
+            lib = slib.new_library(req.name.strip(), req.lang or "ja-irodori")
+            lib["file"] = script_file(req.name).stem
+            if script_file(lib["file"]).exists():
+                raise HTTPException(409, "已经有同名的台词库了")
+        if req.name.strip():
+            lib["name"] = req.name.strip()
+        if req.lang:
+            lib["lang"] = req.lang
+        if req.takes:
+            lib["takes"] = req.takes
+        for sp, v in (req.cast or {}).items():
+            if sp not in lib.get("cast", {}) or not isinstance(v, dict):
+                continue
+            e = lib["cast"][sp]
+            if "code" in v and v["code"] != e.get("code"):
+                try:
+                    slib.set_code(lib, sp, v["code"])
+                except slib.ScriptError as ex:
+                    raise HTTPException(400, str(ex))
+            for k in ("character", "voice", "lang"):
+                if k in v:
+                    e[k] = str(v[k] or "")[:80]
+            if e.get("character") and not find_character(e["character"]):
+                raise HTTPException(400, "没有这个角色")
+        if req.save_as:
+            new = script_file(req.save_as)
+            if new.exists():
+                raise HTTPException(409, "已经有同名的台词库了")
+            lib["file"], lib["name"] = new.stem, req.save_as.strip()
+        save_script(lib)
+    return annotate(load_script(lib["file"]))
+
+
+@app.delete("/api/script/{name}")
+def delete_script(name: str):
+    if _job["running"] and _job["file"] == script_file(name).stem:
+        raise HTTPException(409, "这个台词库正在生成，先停止")
+    f = script_file(name)
+    if f.exists():
+        f.unlink()
+    return {"ok": True}
+
+
+@app.post("/api/script/{name}/import")
+async def import_script(name: str, request: Request):
+    """请求体就是文件内容（或粘贴的文本）；文件名放在 X-Filename 头里。
+    台词库不存在就新建；name 为 _draft 时清空草稿重来（粘贴即生成的用法）。"""
+    data = await request.body()
+    if len(data) > MAX_IMPORT_BYTES:
+        raise HTTPException(413, f"文件太大，最多 {MAX_IMPORT_BYTES // 1024 // 1024} MB")
+    filename = urllib.parse.unquote(request.headers.get("x-filename", ""))[:200]
+    lang = request.headers.get("x-lang") or ""
+    try:
+        fmt, rows = slib.parse_any(data, filename)
+    except slib.ScriptError as e:
+        raise HTTPException(400, str(e))
+    with _script_lock:
+        f = script_file(name)
+        if f.exists() and name != SCRIPT_DRAFT:
+            lib = load_script(name)
+        else:
+            old_cast = {}
+            if f.exists():                      # 草稿重来时保留角色对应，省得每次重选音色
+                try:
+                    old_cast = load_script(name).get("cast") or {}
+                except HTTPException:
+                    old_cast = {}
+            lib = slib.new_library("草稿" if name == SCRIPT_DRAFT else name, lang or "ja-irodori")
+            lib["file"] = f.stem
+            lib["cast"] = old_cast
+        if lang:
+            lib["lang"] = lang
+        try:
+            rep = slib.merge(lib, rows, fmt, filename)
+        except slib.ScriptError as e:
+            raise HTTPException(400, str(e))
+        save_script(lib)
+    return {"格式": fmt, "报告": rep, "script": annotate(load_script(lib["file"]))}
+
+
+class LineEdit(BaseModel):
+    id: str
+    text: str | None = Field(None, max_length=slib.MAX_TEXT)
+    direction: str | None = Field(None, max_length=500)
+    speaker: str | None = Field(None, max_length=40)
+    keep: bool | None = None
+    delete: bool = False
+    insert_after: str | None = None   # 新建一句：插在这个 ID 后面（id 填 "" 由声坊分配）
+
+
+@app.post("/api/script/{name}/line")
+def edit_line(name: str, req: LineEdit):
+    with _script_lock:
+        lib = load_script(name)
+        lines = lib["lines"]
+        if req.insert_after is not None:
+            speaker = (req.speaker or "").strip()
+            text = (req.text or "").strip()
+            if not text:
+                raise HTTPException(400, "台词不能为空")
+            ln = {"id": slib.next_id(lib, speaker), "speaker": speaker, "text": text,
+                  "direction": (req.direction or "").strip(), "group": "", "lang": "",
+                  "takes": [], "pick": None, "keep": False, "removed": False}
+            pos = next((i + 1 for i, x in enumerate(lines) if x["id"] == req.insert_after), len(lines))
+            lines.insert(pos, ln)
+        else:
+            ln = next((x for x in lines if x["id"] == req.id), None)
+            if not ln:
+                raise HTTPException(404, "没有这句台词")
+            if req.delete:
+                lines.remove(ln)
+            else:
+                if req.text is not None:
+                    if not req.text.strip():
+                        raise HTTPException(400, "台词不能为空")
+                    ln["text"] = req.text.strip()
+                if req.direction is not None:
+                    ln["direction"] = req.direction.strip()
+                if req.speaker is not None:
+                    ln["speaker"] = req.speaker.strip()
+                    slib.ensure_cast(lib, ln["speaker"])
+                if req.keep is not None:
+                    ln["keep"] = req.keep
+        save_script(lib)
+    return annotate(load_script(name))
+
+
+class PickRequest(BaseModel):
+    id: str
+    take: int | None = None          # None = 取消选定
+    prune: bool = False              # 清掉没选中的版本
+
+
+@app.post("/api/script/{name}/pick")
+def pick_take(name: str, req: PickRequest):
+    with _script_lock:
+        lib = load_script(name)
+        ln = next((x for x in lib["lines"] if x["id"] == req.id), None)
+        if not ln:
+            raise HTTPException(404, "没有这句台词")
+        n = len(ln.get("takes") or [])
+        if req.take is not None and not 0 <= req.take < n:
+            raise HTTPException(400, "没有这个版本")
+        ln["pick"] = req.take
+        if req.prune and req.take is not None:
+            ln["takes"] = [ln["takes"][req.take]]
+            ln["pick"] = 0
+        save_script(lib)
+    return annotate(load_script(name))
+
+
+class GenerateRequest(BaseModel):
+    ids: list[str] = []              # 不填 = 所有「待生成」和「需重做」的
+    more: int = Field(0, ge=0, le=5)  # >0：给 ids 里的句子再加几个版本
+
+
+@app.post("/api/script/{name}/generate")
+def generate_script(name: str, req: GenerateRequest):
+    lib = annotate(load_script(name))
+    if req.more and not req.ids:
+        raise HTTPException(400, "要加版本就得指定句子")
+    if req.ids:
+        want = set(req.ids)
+        targets = [ln for ln in lib["lines"] if ln["id"] in want and ln["status"] != "removed"]
+    else:
+        targets = [ln for ln in lib["lines"] if ln["status"] in ("todo", "stale")]
+    if not targets:
+        raise HTTPException(400, "没有需要生成的句子")
+    missing = sorted({ln["speaker"] or "（没写角色名）" for ln in targets if not ln["assigned"]})
+    if missing:
+        raise HTTPException(400, "这些角色还没选音色：" + "、".join(missing))
+    with _script_lock:
+        if _job["running"]:
+            raise HTTPException(409, "已经有台词库在生成了")
+        _job.update(file=lib["file"], running=True, total=len(targets), done=0, failed=[], current="",
+                    phase="准备中", cancel=False, started=time.strftime("%H:%M:%S"), finished=None)
+    plan = [(ln["id"], req.more) for ln in targets]
+    threading.Thread(target=_run_script_job, args=(lib["file"], plan), daemon=True).start()
+    return dict(_job)
+
+
+@app.get("/api/script/{name}/job")
+def script_job(name: str):
+    return dict(_job) if _job["file"] == script_file(name).stem else {"running": False}
+
+
+@app.post("/api/script/{name}/job/cancel")
+def cancel_script_job(name: str):
+    if _job["running"] and _job["file"] == script_file(name).stem:
+        _job["cancel"] = True
+    return dict(_job)
+
+
+def _wait_engine(engine: str) -> None:
+    """引擎没开就开，等到能用为止。第一次可能要下模型，所以等得久。"""
+    st = worker_status(engine)
+    if st["ready"]:
+        return
+    if not st["installed"]:
+        raise RuntimeError(st["error"])
+    if not st["running"]:
+        worker_start(engine)
+    _job["phase"] = f"正在加载 {WORKERS[engine]['title']}"
+    end = time.time() + 3600
+    while time.time() < end:
+        if _job["cancel"]:
+            raise RuntimeError("已停止")
+        st = worker_status(engine)
+        if st["ready"]:
+            return
+        if st.get("error") and not st["running"]:
+            raise RuntimeError(st["error"])
+        time.sleep(2)
+    raise RuntimeError(f"{WORKERS[engine]['title']} 一小时还没加载好")
+
+
+def _run_script_job(file: str, plan: list) -> None:
+    try:
+        with busy("台词库生成中"):
+            for line_id, more in plan:
+                if _job["cancel"]:
+                    break
+                _job["current"] = line_id
+                try:
+                    _generate_line(file, line_id, more)
+                except HTTPException as e:
+                    _job["failed"].append({"id": line_id, "原因": str(e.detail)})
+                except Exception as e:      # 一句失败不该拖垮整场
+                    _job["failed"].append({"id": line_id, "原因": f"{type(e).__name__}: {e}"})
+                _job["done"] += 1
+    finally:
+        _job.update(running=False, current="", phase="已停止" if _job["cancel"] else "完成",
+                    finished=time.strftime("%H:%M:%S"))
+
+
+def _generate_line(file: str, line_id: str, more: int) -> None:
+    with _script_lock:
+        lib = load_script(file)
+    ln = next((x for x in lib["lines"] if x["id"] == line_id), None)
+    if not ln:
+        return                                       # 生成途中被删掉了
+    settings = speaker_settings(lib, ln["speaker"])
+    if settings is None:
+        raise RuntimeError("这个角色还没选音色")
+    vfp, tfp = voice_fp(settings), slib.text_fp(ln, lib.get("lang", ""))
+    st = slib.status(ln, tfp, vfp)
+    if more:
+        start, count, reset = len(ln.get("takes") or []), more, False
+    else:
+        start, count, reset = 0, int(lib.get("takes") or 1), st == "stale"
+    lang = settings.get("lang") or lib.get("lang")
+    if lang in ENGINE_LANGS:
+        _wait_engine(ENGINE_LANGS[lang][0])
+    _job["phase"] = "生成中"
+    new = []
+    for k in range(start, start + count):
+        if _job["cancel"]:
+            break
+        instruct = " ".join(x for x in (settings.get("instruct", ""), ln.get("direction", "")) if x).strip()
+        seed = slib.take_seed(settings.get("seed") or 1, k)
+        item = generate_one(TTSRequest(
+            text=ln["text"], lang=lang, voice=settings.get("voice", ""), instruct=instruct,
+            speed=settings.get("speed", 1.0), cfg_speaker=settings.get("cfg_speaker", 5.0),
+            cfg_caption=settings.get("cfg_caption", 3.0), pitch=settings.get("pitch", 0.0),
+            seed=seed, no_history=True))
+        new.append({"file": item["file"], "seed": seed, "duration": item.get("duration"),
+                    "text_fp": tfp, "voice_fp": vfp, "created": time.strftime("%Y-%m-%d %H:%M")})
+    if not new:
+        return
+    with _script_lock:                               # 生成期间用户可能改过别的句子：重新读再写
+        lib = load_script(file)
+        ln = next((x for x in lib["lines"] if x["id"] == line_id), None)
+        if not ln:
+            return
+        if reset:
+            ln["takes"], ln["pick"] = [], None
+        ln.setdefault("takes", []).extend(new)
+        if ln.get("pick") is None and len(ln["takes"]) == 1:
+            ln["pick"] = 0                           # 只有一版就直接选它
+        save_script(lib)
+
+
+class ScriptExportRequest(BaseModel):
+    preset: str = "ue5"
+    lufs: float | None = -16.0
+    peak: float = Field(-1.0, ge=-12.0, le=0.0)
+    trim: bool = True
+    fade_in: float = Field(0.0, ge=0.0, le=5000.0)
+    fade_out: float = Field(10.0, ge=0.0, le=5000.0)
+    strip_prefix: bool = True       # 'line:1a64a5' -> '1a64a5.wav'
+    by_lang: bool = True            # ja/1a64a5.wav
+
+
+@app.post("/api/script/{name}/export")
+def export_script(name: str, req: ScriptExportRequest):
+    """只导出选定的版本，文件名就是台词 ID。没选定的、需重做的都写进报告，不悄悄漏掉。"""
+    lib = annotate(load_script(name))
+    pre = EXPORT_PRESETS.get(req.preset)
+    if not pre:
+        raise HTTPException(400, f"不认识的预设：{req.preset}")
+    rate, bits, mono = pre["rate"], pre["bits"], pre["mono"]
+    lufs = req.lufs if req.preset != "raw" else None
+    buf = io.BytesIO()
+    used, skipped, rows = {}, [], []
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for ln in lib["lines"]:
+            if ln["status"] == "removed":
+                continue
+            if ln["status"] != "picked":
+                skipped.append(f"{ln['id']}：{slib.STATUS_LABEL[ln['status']]}")
+                continue
+            take = ln["takes"][ln["pick"]]
+            p = out_path(take["file"])
+            if not p:
+                skipped.append(f"{ln['id']}：音频文件找不到了")
+                continue
+            settings = speaker_settings(lib, ln["speaker"]) or {}
+            folder = lang_folder(settings.get("lang") or lib.get("lang", "")) if req.by_lang else ""
+            stem = slib.export_stem(ln["id"], req.strip_prefix)
+            arc = f"{folder}/{stem}.wav" if folder else f"{stem}.wav"
+            if arc in used:
+                skipped.append(f"{ln['id']}：导出名 {arc} 和 {used[arc]} 撞了")
+                continue
+            used[arc] = ln["id"]
+            audio, sr, sub, _ = prepare_export(p, mono=mono, trim=req.trim, rate=rate, lufs=lufs, peak=req.peak,
+                                               fade_in=req.fade_in, fade_out=req.fade_out, bits=bits)
+            tmp = io.BytesIO()
+            sf.write(tmp, audio, sr, subtype=sub, format="WAV")
+            z.writestr(arc, tmp.getvalue())
+            ws = WORKERS.get(ENGINE_LANGS.get(settings.get("lang", ""), ("",))[0], {})
+            rows.append([ln["id"], ln["speaker"], ln["text"], arc, round(len(audio) / sr, 2),
+                         ws.get("title", settings.get("lang", "")), take.get("seed")])
+        if not used:
+            raise HTTPException(400, "没有可导出的句子：先生成并选定版本。" + ("；".join(skipped[:5])))
+        mbuf = io.StringIO()
+        w = csv.writer(mbuf, lineterminator="\n")
+        w.writerow(["id", "speaker", "text", "file", "seconds", "engine", "seed"])
+        w.writerows(rows)
+        z.writestr("manifest.csv", "﻿" + mbuf.getvalue())
+        note = [f"声坊台词库导出：{lib.get('name')}（{pre['label']}）", "", pre["note"], "",
+                f"共 {len(used)} 句。文件名就是台词 ID。", ""]
+        if skipped:
+            note += ["没有导出的句子：", *("  " + s for s in skipped)]
+        z.writestr("导出说明.txt", "\n".join(note))
+    fname = f"shengfang-{export_name(lib['file'], 'script')}-{req.preset}.zip"
+    return Response(buf.getvalue(), media_type="application/zip",
+                    headers={"Content-Disposition": f"attachment; filename*=UTF-8''{urllib.parse.quote(fname)}",
+                             "X-Export-Report": urllib.parse.quote(
+                                 json.dumps({"导出": len(used), "没导出": skipped}, ensure_ascii=False),
+                                 safe="")[:7000]})
+
+
+@app.get("/api/script/{name}/csv")
+def script_csv(name: str):
+    lib = load_script(name)
+    fname = f"{export_name(lib['file'], 'script')}.csv"
+    return Response(slib.to_csv(lib), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f"attachment; filename*=UTF-8''{urllib.parse.quote(fname)}"})
+
+
+class FixVoiceRequest(BaseModel):
+    file: str                         # outputs 里的一条生成结果
+    text: str = Field("", max_length=500)   # 这条说的是什么（克隆时当参考文本）
+
+
+@app.post("/api/characters/{cid}/fix-voice")
+def fix_voice(cid: str, req: FixVoiceRequest):
+    """定声：用一条满意的生成结果做这个角色的参考音频，角色改为克隆。
+    之后「谁在说」由这段音频决定，换种子只换说法，所以能放心出多个版本。"""
+    p = out_path(req.file)
+    if not p:
+        raise HTTPException(404, "找不到这条音频")
+    if sf.info(str(p)).duration < 3:
+        raise HTTPException(400, "这条太短了，选一条 3 秒以上的做参考")
+    with _lock:
+        chars = load_characters()
+        ch = next((c for c in chars if c["id"] == cid), None)
+        if not ch:
+            raise HTTPException(404, "没有这个角色")
+        engine = ENGINE_LANGS.get(ch.get("lang", ""), (None,))[0]
+        if engine not in ("irodori", "qwen", "chatterbox", "cosyvoice"):
+            raise HTTPException(400, "这个角色用的引擎不能克隆，没法定声")
+        if (ch.get("voice") or "").startswith("ref:"):
+            raise HTTPException(400, "这个角色已经是克隆音色了，本来就不会因为换种子而换人")
+        REFS.mkdir(exist_ok=True)
+        ref_name = f"fixed-{cid}-{uuid.uuid4().hex[:6]}.wav"
+        shutil.copyfile(p, REFS / ref_name)
+        clones = load_clones()
+        clone = {"id": uuid.uuid4().hex[:10], "name": f"{ch['name']}（定声）"[:30], "engine": engine,
+                 "files": [ref_name], "ref_text": req.text.strip(),
+                 "seconds": round(sf.info(str(p)).duration, 1), "created": time.strftime("%Y-%m-%d %H:%M")}
+        clones.insert(0, clone)
+        save_clones(clones)
+        ch["voice_before_fix"] = ch.get("voice")
+        ch["voice"] = "ref:" + clone["id"]
+        ch["instruct"] = ""
+        save_characters(chars)
+    return ch
 
 
 if __name__ == "__main__":

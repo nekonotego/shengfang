@@ -49,7 +49,9 @@ What you can do with it
 -----------------------
 - Synthesis: pick a language and a voice, type the line, generate
 - Characters: save a voice as a character, and that character always sounds the same
-- Script batch: write "Name: line" per row and generate a whole scene at once
+- Line library: paste "Name: line" rows (or import a CSV / Yarn Spinner strings table).
+  Every line gets a fixed ID and the exported file is named after it. Re-import an edited
+  script and only the changed lines need redoing.
 - Timeline: import a video and line the speech up against the picture
 - Export: convert to what UE5 / Unity / Wwise / FMOD want — sample rate, bit
           depth and a single loudness target — then package under a naming

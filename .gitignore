@@ -37,6 +37,8 @@ video/
 # refs/ 是你自己的参考录音，voices_cloned.json 里是克隆出来的音色指纹
 refs/
 projects/
+# scripts/ 是你的台词库（剧本和生成记录），属于个人数据
+scripts/
 voices_cloned.json
 voices_custom.json
 # characters.json 里是你给角色起的名字和绑定的声线，属于个人数据
