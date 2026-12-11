@@ -12,6 +12,7 @@
 状态不存，每次由版本、选中项和两个指纹算出来（见 status）。
 """
 import csv
+import difflib
 import hashlib
 import io
 import json
@@ -189,22 +190,13 @@ def merge(lib: dict, rows: list, fmt: str, source_name: str = "") -> dict:
 
     有 ID 的（CSV / Yarn）：按 ID 对；同 ID 改了台词就更新文本（版本保留，状态自然变成需重做）；
     新 ID 追加；这次没出现的旧 ID 标成"已从剧本删除"，不真删。
-    纯文本没有 ID：角色和台词都一样的行对上原来的 ID，其余当新句子。纯文本不标删除——
-    粘贴一部分来补充是常见用法，不能因此把其余的都判成删掉。
+    纯文本没有 ID：见 _merge_plain。
     """
     if len(rows) > MAX_LINES:
         raise ScriptError(f"一次最多导入 {MAX_LINES} 句")
     rep = {"新增": 0, "改动": 0, "不变": 0, "已从剧本删除": 0, "跳过": []}
-    by_id = {ln["id"]: ln for ln in lib["lines"]}
-    seen, order = set(), []
-
-    with_ids = fmt != "plain"
-    if not with_ids:
-        free = {}
-        for ln in lib["lines"]:
-            if not ln.get("removed"):
-                free.setdefault((ln["speaker"], ln["text"]), []).append(ln)
-
+    items = []
+    seen = set()
     for n, row in enumerate(rows, 1):
         text = _clean(row.get("text"))
         if not text:
@@ -213,9 +205,11 @@ def merge(lib: dict, rows: list, fmt: str, source_name: str = "") -> dict:
         if len(text) > MAX_TEXT:
             rep["跳过"].append(f"第 {n} 行：台词超过 {MAX_TEXT} 字")
             continue
-        speaker = _clean(row.get("speaker"))[:40]
-        ensure_cast(lib, speaker)
-        if with_ids:
+        fields = {"speaker": _clean(row.get("speaker"))[:40], "text": text,
+                  "direction": _clean(row.get("direction"))[:500],
+                  "group": _clean(row.get("group"))[:80],
+                  "lang": _clean(row.get("lang"))[:40]}
+        if fmt != "plain":
             rid = _clean(row.get("id"))
             if not ID_RE.match(rid or ""):
                 rep["跳过"].append(f"第 {n} 行：ID「{rid[:40]}」为空或含有不能用的字符")
@@ -223,45 +217,99 @@ def merge(lib: dict, rows: list, fmt: str, source_name: str = "") -> dict:
             if rid in seen:
                 rep["跳过"].append(f"第 {n} 行：ID {rid} 重复出现，只用第一次的")
                 continue
-            ln = by_id.get(rid)
-        else:
-            cands = free.get((speaker, text)) or []
-            ln = cands.pop(0) if cands else None
-            rid = ln["id"] if ln else next_id(lib, speaker)
+            seen.add(rid)
+            fields["id"] = rid
+        ensure_cast(lib, fields["speaker"])
+        items.append(fields)
 
-        fields = {"speaker": speaker, "text": text,
-                  "direction": _clean(row.get("direction"))[:500],
-                  "group": _clean(row.get("group"))[:80],
-                  "lang": _clean(row.get("lang"))[:40]}
-        if ln is None:
-            ln = {"id": rid, **fields, "takes": [], "pick": None, "keep": False, "removed": False}
-            by_id[rid] = ln
-            rep["新增"] += 1
-        elif with_ids:
-            if any(ln.get(k, "") != v for k, v in fields.items()) or ln.get("removed"):
-                ln.update(fields)
+    if fmt == "plain":
+        _merge_plain(lib, items, rep)
+    else:
+        by_id = {ln["id"]: ln for ln in lib["lines"]}
+        order = []
+        for f in items:
+            ln = by_id.get(f["id"])
+            if ln is None:
+                ln = _new_line(f["id"], f)
+                rep["新增"] += 1
+            elif any(ln.get(k, "") != v for k, v in f.items() if k != "id") or ln.get("removed"):
+                ln.update({k: v for k, v in f.items() if k != "id"})
                 ln["removed"] = False
                 rep["改动"] += 1
             else:
                 rep["不变"] += 1
-        else:
-            # 纯文本是按「角色 + 台词」对上的，这两样必然相同；语气说明等纯文本里没有，保留原值
-            rep["不变"] += 1
-        seen.add(rid)
-        order.append(ln)
-
-    if with_ids:
+            order.append(ln)
         rest = [ln for ln in lib["lines"] if ln["id"] not in seen]
         for ln in rest:
             if not ln.get("removed"):
                 ln["removed"] = True
                 rep["已从剧本删除"] += 1
         lib["lines"] = order + rest
-    else:
-        kept = {id(x) for x in order}
-        lib["lines"] = order + [ln for ln in lib["lines"] if id(ln) not in kept]
     lib["source"] = {"format": fmt, "file": source_name}
     return rep
+
+
+def _new_line(rid: str, f: dict) -> dict:
+    return {"id": rid, **{k: v for k, v in f.items() if k != "id"},
+            "takes": [], "pick": None, "keep": False, "removed": False}
+
+
+def _merge_plain(lib: dict, items: list, rep: dict) -> None:
+    """纯文本没有 ID，按顺序和原来的台词对齐（difflib）。
+
+    - 一样的行：沿用原 ID。
+    - 对齐后同一位置、同一个角色、文字相近的行：当成"改了这句"，沿用原 ID，台词更新（于是需重做）。
+    - 这次导入覆盖的范围之内、没对上的旧行：标"已从剧本删除"。
+    - 范围之外的旧行（之前或之后）不动：只粘贴一段来补充或修改，不会把其余的判成删掉。
+      一行都没对上，就当成追加。
+    """
+    old = [ln for ln in lib["lines"] if not ln.get("removed")]
+    gone = [ln for ln in lib["lines"] if ln.get("removed")]
+    match = [None] * len(items)
+    edited = set()
+    sm = difflib.SequenceMatcher(None, [(x["speaker"], x["text"]) for x in old],
+                                 [(x["speaker"], x["text"]) for x in items], autojunk=False)
+    for tag, i1, i2, j1, j2 in sm.get_opcodes():
+        if tag == "equal":
+            for k in range(i2 - i1):
+                match[j1 + k] = i1 + k
+        elif tag == "replace":
+            free = list(range(i1, i2))
+            for j in range(j1, j2):
+                best, score = None, 0.5
+                for i in free:
+                    if old[i]["speaker"] != items[j]["speaker"]:
+                        continue
+                    r = difflib.SequenceMatcher(None, old[i]["text"], items[j]["text"]).ratio()
+                    if r >= score:
+                        best, score = i, r
+                if best is not None:
+                    free.remove(best)
+                    match[j] = best
+                    edited.add(j)
+    hit = [i for i in match if i is not None]
+    lo, hi = (min(hit), max(hit)) if hit else (len(old), len(old))
+    used = set(hit)
+    new_lines = []
+    for j, f in enumerate(items):
+        if match[j] is None:
+            new_lines.append(_new_line(next_id(lib, f["speaker"]), f))
+            rep["新增"] += 1
+            continue
+        ln = old[match[j]]
+        if j in edited:
+            ln["text"] = f["text"]          # 角色相同；语气说明等纯文本里没有，保留原值
+            rep["改动"] += 1
+        else:
+            rep["不变"] += 1
+        new_lines.append(ln)
+    dropped = []
+    for i in range(lo, hi + 1 if hit else lo):
+        if i not in used:
+            old[i]["removed"] = True
+            dropped.append(old[i])
+            rep["已从剧本删除"] += 1
+    lib["lines"] = old[:lo] + new_lines + old[hi + 1:] + dropped + gone
 
 
 # ---------------- 状态 ----------------

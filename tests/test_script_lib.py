@@ -152,3 +152,48 @@ def test_windows_reserved_names():
     assert sl.export_stem("nul.1") == "_nul.1"
     assert sl.export_stem("com1") == "_com1"
     assert sl.export_stem("console") == "console"
+
+
+SCENE = "Anna: Good morning.\nKen: You're up early.\nAnna: The weather is nice.\nKen: Let's go out.\nAnna: Okay."
+
+
+def _ids(lib):
+    return [(ln["id"], ln["text"], bool(ln.get("removed"))) for ln in lib["lines"]]
+
+
+def test_plain_reimport_with_an_edited_line_keeps_its_id():
+    lib, _ = lib_with(sl.parse_plain(SCENE), "plain")
+    rep = sl.merge(lib, sl.parse_plain(SCENE.replace("The weather is nice.", "The weather is so nice.")), "plain")
+    assert rep["改动"] == 1 and rep["新增"] == 0 and rep["已从剧本删除"] == 0
+    assert len(lib["lines"]) == 5
+    assert ("anna_002", "The weather is so nice.", False) in _ids(lib)
+
+
+def test_plain_reimport_without_a_middle_line_marks_it_removed():
+    lib, _ = lib_with(sl.parse_plain(SCENE), "plain")
+    rep = sl.merge(lib, sl.parse_plain(SCENE.replace("Ken: Let's go out.\n", "")), "plain")
+    assert rep["已从剧本删除"] == 1
+    assert ("ken_002", "Let's go out.", True) in _ids(lib)
+    assert [x[0] for x in _ids(lib) if not x[2]] == ["anna_001", "ken_001", "anna_002", "anna_003"]
+
+
+def test_plain_paste_of_a_part_leaves_the_rest_alone():
+    lib, _ = lib_with(sl.parse_plain(SCENE), "plain")
+    part = "Ken: You're up early!\nAnna: The weather is nice."
+    rep = sl.merge(lib, sl.parse_plain(part), "plain")
+    assert rep == {"新增": 0, "改动": 1, "不变": 1, "已从剧本删除": 0, "跳过": []}
+    assert [x[0] for x in _ids(lib)] == ["anna_001", "ken_001", "anna_002", "ken_002", "anna_003"]
+    assert not any(x[2] for x in _ids(lib))
+
+
+def test_plain_paste_of_new_lines_is_appended():
+    lib, _ = lib_with(sl.parse_plain(SCENE), "plain")
+    rep = sl.merge(lib, sl.parse_plain("Ken: Chapter two begins.\nAnna: Already?"), "plain")
+    assert rep["新增"] == 2 and rep["已从剧本删除"] == 0
+    assert [x[0] for x in _ids(lib)][-2:] == ["ken_003", "anna_004"]
+
+
+def test_plain_changed_speaker_is_a_new_line_not_an_edit():
+    lib, _ = lib_with(sl.parse_plain(SCENE), "plain")
+    rep = sl.merge(lib, sl.parse_plain(SCENE.replace("Anna: The weather", "Ken: The weather")), "plain")
+    assert rep["新增"] == 1 and rep["已从剧本删除"] == 1
