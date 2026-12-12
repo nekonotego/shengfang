@@ -21,11 +21,11 @@ H = {"X-Shengfang": "1"}
 
 @pytest.fixture()
 def env(tmp_path, monkeypatch):
-    for f in ("app.py", "script_lib.py", "audio_post.py", "index.html", "i18n.js"):
+    for f in ("app.py", "script_lib.py", "audio_post.py", "subs.py", "index.html", "i18n.js"):
         shutil.copy(os.path.join(HERE, f), tmp_path / f)
     (tmp_path / "outputs").mkdir()
     monkeypatch.syspath_prepend(str(tmp_path))
-    for m in ("app", "script_lib", "audio_post"):
+    for m in ("app", "script_lib", "audio_post", "subs"):
         sys.modules.pop(m, None)
     app = importlib.import_module("app")
     calls = []
@@ -40,7 +40,8 @@ def env(tmp_path, monkeypatch):
         return {"file": name, "duration": 1.0, "seed": req.seed}
 
     monkeypatch.setattr(app, "generate_one", fake_generate)
-    monkeypatch.setattr(app, "_wait_engine", lambda engine: None)
+    app._real_wait_engine = app._wait_engine
+    monkeypatch.setattr(app, "_wait_engine", lambda engine, in_job=True: None)
     from fastapi.testclient import TestClient
     c = TestClient(app.app, base_url="http://127.0.0.1")
     return app, c, calls
@@ -128,7 +129,7 @@ def test_full_flow_import_generate_edit_regen_export(env):
     data, sr = sf.read(io.BytesIO(z.read("ja/ken_001.wav")))
     assert sr == 48000 and data.ndim == 1
     manifest = z.read("manifest.csv").decode("utf-8-sig").splitlines()
-    assert manifest[0] == "id,speaker,text,file,seconds,engine,seed,lang"
+    assert manifest[0] == "id,speaker,text,file,seconds,engine,seed,lang,speech_start,speech_end"
 
 
 def test_yarn_import_and_line_prefix_stripped_on_export(env):
@@ -396,8 +397,276 @@ def test_pauses_generate_segments_and_join_with_silence(env, monkeypatch):
 
 def test_xlang_default_falls_back_to_an_installed_engine(env, monkeypatch):
     app, c, calls = env
-    monkeypatch.setattr(app, "worker_status", lambda e: {"installed": e == "qwen"})
+    monkeypatch.setattr(app, "worker_installed", lambda e: e == "qwen")
     assert app.xlang_default("en") == "en-qwen"            # Chatterbox 没装，退到 Qwen3
     assert app.xlang_default("zh") == "zh-qwen"            # CosyVoice 没装，退到 Qwen3
-    monkeypatch.setattr(app, "worker_status", lambda e: {"installed": e in ("chatterbox", "qwen", "cosyvoice")})
+    monkeypatch.setattr(app, "worker_installed", lambda e: e in ("chatterbox", "qwen", "cosyvoice"))
     assert app.xlang_default("en") == "en-chatterbox" and app.xlang_default("zh") == "zh-cosyvoice"
+
+
+# ---------------- v0.3：字幕和时间表 ----------------
+
+def _gen_one(app, c, monkeypatch, calls, text):
+    _fake_long(app, monkeypatch, calls, seconds=2.0)
+    c.post("/api/script/s/import", headers={**H, "X-Lang": "ja-irodori"}, content=("Anna: " + text).encode())
+    c.post("/api/script", headers=H, json={"file": "s", "cast": {"Anna": {"voice": "cap:f_calm30", "lang": "ja-irodori"}}})
+    c.post("/api/script/s/generate", headers=H, json={})
+    wait_job(c, "s")
+
+
+def test_subtitles_without_the_align_component_are_one_cue(env, monkeypatch):
+    app, c, calls = env
+    _gen_one(app, c, monkeypatch, calls, "おはよう。今日は早いね。")
+    r = c.post("/api/script/s/export", headers=H, json={"preset": "ue5", "subtitles": True})
+    z = zipfile.ZipFile(io.BytesIO(r.content))
+    srt = z.read("ja/anna_001.srt").decode("utf-8")
+    assert srt.startswith("1\n00:00:00,") and "\n2\n" not in srt and "おはよう。今日は早いね。" in srt
+    assert z.read("ja/anna_001.vtt").decode("utf-8").startswith("WEBVTT")
+    t = json.loads(z.read("ja/anna_001.json"))
+    assert "units" not in t and t["speech_end"] > t["speech_start"]
+    assert "没装「对齐与校对」组件" in z.read("导出说明.txt").decode("utf-8")
+    row = z.read("manifest.csv").decode("utf-8-sig").splitlines()[1].split(",")
+    assert float(row[-1]) > float(row[-2])
+
+
+def test_subtitles_with_alignment_split_cues_and_give_mouth_shapes(env, monkeypatch):
+    app, c, calls = env
+    _gen_one(app, c, monkeypatch, calls, "おはよう。今日は早いね。")
+    monkeypatch.setattr(app, "worker_status", lambda e: {"installed": True, "ready": True, "running": True})
+    monkeypatch.setattr(app, "worker_installed", lambda e: True)
+    seen = []
+
+    def fake_align(file, line_id, lang, take, text):
+        seen.append((line_id, lang))
+        chars = "おはよう今日は早いね"
+        units = [{"text": ch, "start": 0.1 + 0.18 * i, "end": 0.1 + 0.18 * i + 0.15} for i, ch in enumerate(chars)]
+        import subs
+        return subs.reading_vowels(units, text, lang)
+    monkeypatch.setattr(app, "_align_take", fake_align)
+    r = c.post("/api/script/s/export", headers=H, json={"preset": "ue5", "subtitles": True, "trim": False})
+    z = zipfile.ZipFile(io.BytesIO(r.content))
+    srt = z.read("ja/anna_001.srt").decode("utf-8")
+    assert "1\n00:00:00,100 --> " in srt and "\n2\n" in srt and "今日は早いね。" in srt
+    t = json.loads(z.read("ja/anna_001.json"))
+    assert len(t["units"]) == 10 and t["mouth"][0]["shape"] == "N" and {m["shape"] for m in t["mouth"]} >= {"O", "A", "E"}
+    assert seen == [("anna_001", "ja")]
+
+
+def test_align_take_caches_on_the_take(env, monkeypatch):
+    app, c, calls = env
+    _gen_one(app, c, monkeypatch, calls, "おはよう。")
+    lib = c.get("/api/script/s").json()
+    take = lib["lines"][0]["takes"][0]
+    posts = []
+    monkeypatch.setattr(app, "_wait_engine", lambda e, in_job=True: None)
+    monkeypatch.setattr(app, "http_json", lambda url, data=None, timeout=5, method=None:
+                        posts.append(url) or {"units": [{"text": "お", "start": 0.1, "end": 0.2}], "duration": 2.0})
+    u1 = app._align_take("s", "anna_001", "ja", take, "おはよう。")
+    take2 = c.get("/api/script/s").json()["lines"][0]["takes"][0]
+    u2 = app._align_take("s", "anna_001", "ja", take2, "おはよう。")
+    assert u1 == u2 and len(posts) == 1 and posts[0].endswith("/align")
+
+
+# ---------------- v0.3：听写校对 ----------------
+
+def _fake_asr(app, monkeypatch, heard_by_text):
+    """假的对齐组件：找到这个文件是哪句台词的版本，按台词给出「听到的」文字。"""
+    monkeypatch.setattr(app, "worker_status", lambda e: {"installed": True, "ready": True, "running": True})
+    monkeypatch.setattr(app, "worker_installed", lambda e: True)
+    posts = []
+
+    def fake_http(url, data=None, timeout=5, method=None):
+        posts.append(url)
+        assert url.endswith("/transcribe")
+        lib = app.load_script("s")
+        for ln in lib["lines"]:
+            for L, takes in ln["takes"].items():
+                if any(t["file"] == data["file"] for t in takes):
+                    return {"text": heard_by_text(ln["texts"][L])}
+        raise AssertionError(data)
+    monkeypatch.setattr(app, "http_json", fake_http)
+    return posts
+
+
+def test_generation_is_followed_by_a_listening_check(env, monkeypatch):
+    app, c, calls = env
+    _fake_long(app, monkeypatch, calls, seconds=1.0)
+    posts = _fake_asr(app, monkeypatch, lambda t: "請用小声說" + t if "眠い" in t else t)
+    c.post("/api/script/s/import", headers={**H, "X-Lang": "ja-irodori"},
+           content="Anna: おはよう。\nAnna: 眠い[0.5s]ね。".encode())
+    c.post("/api/script", headers=H, json={"file": "s", "cast": {"Anna": {"voice": "cap:f_calm30", "lang": "ja-irodori"}}})
+    c.post("/api/script/s/generate", headers=H, json={})
+    job = wait_job(c, "s")
+    assert job["checked"] == 2 and job["suspect"] == 1 and len(posts) == 2
+    lib = c.get("/api/script/s").json()
+    a, b = lib["lines"]
+    assert a["suspect"] is False and b["suspect"] is True and lib["suspects"]["ja"] == 1
+    chk = b["takes"][0]["check"]
+    assert chk["text"] == "眠いね。" and chk["score"] >= 0.25 and "請用小声" in chk["heard"]
+    # 改了台词，旧的校对就不算数了（版本也变「需重做」）
+    c.post("/api/script/s/line", headers=H, json={"id": b["id"], "text": "眠いよ。"})
+    assert c.get("/api/script/s").json()["lines"][1]["suspect"] is False
+
+
+def test_without_the_component_generation_skips_the_check(env, monkeypatch):
+    app, c, calls = env
+    c.post("/api/script/s/import", headers={**H, "X-Lang": "ja-irodori"}, content="Anna: おはよう。".encode())
+    c.post("/api/script", headers=H, json={"file": "s", "cast": {"Anna": {"voice": "cap:f_calm30", "lang": "ja-irodori"}}})
+    c.post("/api/script/s/generate", headers=H, json={})
+    job = wait_job(c, "s")
+    assert job["checked"] == 0 and "没装" in job["check_note"]
+    assert c.post("/api/script/s/check", headers=H, json={}).status_code == 400
+
+
+def test_check_endpoint_fills_in_old_takes_and_flags_by_pick(env, monkeypatch):
+    app, c, calls = env
+    _fake_long(app, monkeypatch, calls, seconds=1.0)
+    c.post("/api/script/s/import", headers={**H, "X-Lang": "ja-irodori"}, content="Anna: おはよう。".encode())
+    c.post("/api/script", headers=H, json={"file": "s", "takes": 2,
+                                           "cast": {"Anna": {"voice": "cap:f_calm30", "lang": "ja-irodori"}}})
+    c.post("/api/script/s/generate", headers=H, json={})
+    wait_job(c, "s")                                         # 没装组件：没校对
+    n = {"k": 0}
+
+    def heard(t):
+        n["k"] += 1
+        return t if n["k"] == 1 else "こんばんは"
+    _fake_asr(app, monkeypatch, heard)
+    assert c.post("/api/script/s/check", headers=H, json={}).status_code == 200
+    job = wait_job(c, "s")
+    assert job["checked"] == 2 and job["suspect"] == 1
+    ln = c.get("/api/script/s").json()["lines"][0]
+    assert ln["langs"]["ja"]["suspect_takes"] == [False, True]
+    assert ln["suspect"] is False                            # 还没选：不是所有版本都可疑
+    c.post("/api/script/s/pick", headers=H, json={"id": ln["id"], "take": 1})
+    assert c.get("/api/script/s").json()["lines"][0]["suspect"] is True
+    assert c.post("/api/script/s/check", headers=H, json={}).status_code == 400   # 都校对过了
+
+
+def test_pause_marks_stay_out_of_subtitles_and_alignment(env, monkeypatch):
+    app, c, calls = env
+    _gen_one(app, c, monkeypatch, calls, "眠い[0.3s]ね。")
+    monkeypatch.setattr(app, "worker_status", lambda e: {"installed": True, "ready": True, "running": True})
+    monkeypatch.setattr(app, "worker_installed", lambda e: True)
+    sent = []
+    monkeypatch.setattr(app, "_align_take", lambda f, i, L, t, text: sent.append(text) or [])
+    z = zipfile.ZipFile(io.BytesIO(c.post("/api/script/s/export", headers=H,
+                                          json={"preset": "ue5", "subtitles": True}).content))
+    assert sent == ["眠いね。"] and "眠いね。" in z.read("ja/anna_001.srt").decode("utf-8")
+    assert json.loads(z.read("ja/anna_001.json"))["text"] == "眠いね。"
+
+
+def test_stale_stop_flag_does_not_block_export_or_identity_engine_wait(env, monkeypatch):
+    app, c, calls = env
+    wait = app._real_wait_engine
+    seen = iter([{"ready": False, "installed": True, "running": False, "error": None}] +
+                [{"ready": True, "installed": True, "running": True, "error": None}] * 5)
+    monkeypatch.setattr(app, "worker_status", lambda e: next(seen))
+    monkeypatch.setattr(app, "worker_start", lambda e: None)
+    monkeypatch.setattr(app.time, "sleep", lambda s: None)
+    app._job.update(cancel=True, running=False, phase="已停止")
+    wait("align", in_job=False)                               # 上次点过停止：不该影响导出
+    assert app._job["phase"] == "已停止"
+    seen = iter([{"ready": False, "installed": True, "running": True, "error": None}] * 3)
+    monkeypatch.setattr(app, "worker_status", lambda e: next(seen))
+    with pytest.raises(RuntimeError):
+        wait("align")                                         # 生成任务里照样认停止
+    app._job.update(cancel=False)
+
+
+def test_listening_check_uses_the_components_reading_score(env, monkeypatch):
+    app, c, calls = env
+    _fake_long(app, monkeypatch, calls, seconds=1.0)
+    monkeypatch.setattr(app, "worker_status", lambda e: {"installed": True, "ready": True, "running": True})
+    monkeypatch.setattr(app, "worker_installed", lambda e: True)
+    sent = []
+    # 组件按读音比：汉字写法不同但读音一样，分数 0
+    monkeypatch.setattr(app, "http_json", lambda url, data=None, timeout=5, method=None:
+                        sent.append(data) or {"text": "きょうははやいね", "score": 0.0})
+    c.post("/api/script/s/import", headers={**H, "X-Lang": "ja-irodori"}, content="Anna: 今日は早いね。".encode())
+    c.post("/api/script", headers=H, json={"file": "s", "cast": {"Anna": {"voice": "cap:f_calm30", "lang": "ja-irodori"}}})
+    c.post("/api/script/s/generate", headers=H, json={})
+    assert wait_job(c, "s")["suspect"] == 0
+    assert sent[0]["text"] == "今日は早いね。" and sent[0]["lang"] == "ja"
+    assert c.get("/api/script/s").json()["lines"][0]["suspect"] is False
+
+
+def test_stale_lines_are_not_counted_as_misread(env, monkeypatch):
+    app, c, calls = env
+    _fake_long(app, monkeypatch, calls, seconds=1.0)
+    _fake_asr(app, monkeypatch, lambda t: "ぜんぜんちがう")
+    c.post("/api/script/s/import", headers={**H, "X-Lang": "ja-irodori"}, content="Anna: おはよう。".encode())
+    c.post("/api/script", headers=H, json={"file": "s", "cast": {"Anna": {"voice": "cap:f_calm30", "lang": "ja-irodori"}}})
+    c.post("/api/script/s/generate", headers=H, json={})
+    wait_job(c, "s")
+    lib = c.get("/api/script/s").json()
+    assert lib["lines"][0]["suspect"] is True and lib["suspects"]["ja"] == 1
+    c.post("/api/script", headers=H, json={"file": "s", "cast": {"Anna": {"voice": "cap:f_bright20", "lang": "ja-irodori"}}})
+    lib = c.get("/api/script/s").json()                     # 换了音色：要重做，旧的「念错」不再算
+    assert lib["lines"][0]["status"] == "stale" and lib["lines"][0]["suspect"] is False and lib["suspects"]["ja"] == 0
+
+
+def test_export_notes_lines_flagged_as_misread_and_stops_waiting_for_a_dead_component(env, monkeypatch):
+    app, c, calls = env
+    _fake_long(app, monkeypatch, calls, seconds=1.0)
+    _fake_asr(app, monkeypatch, lambda t: "ぜんぜんちがう")
+    c.post("/api/script/s/import", headers={**H, "X-Lang": "ja-irodori"}, content="Anna: おはよう。\nAnna: やあ。".encode())
+    c.post("/api/script", headers=H, json={"file": "s", "cast": {"Anna": {"voice": "cap:f_calm30", "lang": "ja-irodori"}}})
+    c.post("/api/script/s/generate", headers=H, json={})
+    wait_job(c, "s")
+    tries = []
+
+    def broken(*a):
+        tries.append(a)
+        raise RuntimeError("组件起不来")
+    monkeypatch.setattr(app, "_align_take", broken)
+    monkeypatch.setattr(app, "worker_status", lambda e: {"installed": True, "ready": False, "running": False})
+    monkeypatch.setattr(app, "worker_installed", lambda e: True)
+    z = zipfile.ZipFile(io.BytesIO(c.post("/api/script/s/export", headers=H,
+                                          json={"preset": "ue5", "subtitles": True}).content))
+    note = z.read("导出说明.txt").decode("utf-8")
+    assert len(tries) == 1 and "ja/anna_002.srt" in z.namelist()
+    assert "可能念错" in note and "「ぜんぜんちがう」" in note and "没装" not in note and "没对齐上" in note
+
+
+def test_library_listing_never_probes_engine_ports(env, monkeypatch):
+    """Windows 上探一个没开的端口要 2 秒：列台词库不能去探（以前 6 句的库要 12 秒）。"""
+    app, c, calls = env
+    c.post("/api/script/s/import", headers={**H, "X-Lang": "ja-irodori"}, content="Anna: おはよう。".encode())
+    c.post("/api/script", headers=H, json={"file": "s", "add_languages": ["en", "zh"],
+                                           "cast": {"Anna": {"voice": "cap:f_calm30", "lang": "ja-irodori"}}})
+
+    def boom(*a, **k):
+        raise AssertionError("不该探引擎端口")
+    monkeypatch.setattr(app, "worker_status", boom)
+    monkeypatch.setattr(app, "http_json", boom)
+    assert c.get("/api/scripts").status_code == 200 and c.get("/api/script/s").status_code == 200
+
+
+def test_reaping_only_kills_real_engine_processes(env, monkeypatch):
+    """pid 会被系统回收：pid 文件里的旧号码可能已经是别的 python，甚至是声坊自己。"""
+    app, c, calls = env
+    killed = []
+    monkeypatch.setattr(app.os, "name", "nt")
+    monkeypatch.setattr(app.subprocess, "run", lambda *a, **k: killed.append(a[0]))
+    for pid, cmd in ((app.os.getpid(), "python -m uvicorn app:app"), (4242, "python other.py"),
+                     (4343, "python tts_worker.py --engine irodori")):
+        (app.OUT / "irodori.pid").write_text(str(pid), encoding="utf-8")
+        monkeypatch.setattr(app, "_cmdline", lambda p, cmd=cmd: cmd)
+        app.reap_stale_workers(["irodori"])
+    assert killed == [["taskkill", "/PID", "4343", "/F"]]
+
+
+def test_importing_app_without_serving_leaves_engines_alone(env, monkeypatch):
+    app, c, calls = env
+    posts = []
+    monkeypatch.setattr(app, "_port_open", lambda port: True)
+    monkeypatch.setattr(app, "http_json", lambda url, **k: posts.append(url))
+    monkeypatch.setattr(app, "_procs", {})
+    app._serving["on"] = False
+    app._stop_workers()
+    assert posts == []                         # 启动器 import app 检查环境：不能关别人的引擎
+    app._serving["on"] = True
+    app._stop_workers()
+    assert posts and all(u.endswith("/shutdown") for u in posts)
+    app._serving["on"] = False

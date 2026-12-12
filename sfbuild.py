@@ -59,7 +59,7 @@ def find_app(port):
     for p in ([port] if port else PORTS):
         base = "http://127.0.0.1:%d" % p
         try:
-            if isinstance(request(base, "/api/scripts", timeout=2), list):
+            if isinstance(request(base, "/api/scripts", timeout=10), list):
                 return base
         except Exception:
             continue
@@ -125,6 +125,8 @@ def safe_extract(zf, out):
 def export(base, file, args):
     q = urllib.parse.quote(file, safe="")
     body = {"preset": args.preset, "strip_prefix": not args.keep_prefix}
+    if args.subtitles:
+        body["subtitles"] = True
     if args.langs:
         body["langs"] = [x.strip() for x in args.langs.split(",") if x.strip()]
     if args.lufs is not None:
@@ -155,6 +157,8 @@ def main(argv=None):
     ap.add_argument("--name", help="导入剧本文件时用的台词库名字（默认用文件名）")
     ap.add_argument("--lang", help="新建台词库时用的语言代码，例如 ja-irodori、en-chatterbox")
     ap.add_argument("--generate", action="store_true", help="导出前先把待生成和需重做的句子生成完")
+    ap.add_argument("--subtitles", action="store_true",
+                    help="每句再出 .srt、.vtt 字幕和 .json 时间表（逐字时间要装「对齐与校对」组件）")
     ap.add_argument("--langs", help="只导出这几种语言，逗号分隔，如 ja,en（默认全部）")
     ap.add_argument("--lufs", type=float, help="响度目标，不写就用预设的")
     ap.add_argument("--keep-prefix", action="store_true", help="Yarn 的 ID 保留 line: 前缀（冒号会换成下划线）")

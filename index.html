@@ -171,6 +171,8 @@ h1{font-size:22px;font-weight:600;letter-spacing:.5px}
   .sl-tools { display:flex; flex-wrap:wrap; gap:4px; justify-content:flex-end; align-items:center; max-width:260px; }
   .sl-tools button { min-height:32px; padding:0 10px; font-size:12px; border-radius:16px; }
   .sl-tools button[aria-pressed="true"] { background:var(--accent); color:var(--on-accent); }
+  .sl-tools button.suspect { box-shadow:inset 0 0 0 2px #e8a33e; }
+  .sl-warn { font-size:12px; color:#e8c87e; margin-top:4px; }
   .sl-edit textarea { font-size:14px; padding:8px; }
   .sl-langs { display:flex; flex-direction:column; gap:4px; }
   .sl-langs .sl-l { display:grid; grid-template-columns:72px 72px 1fr auto; gap:8px; align-items:center; }
@@ -417,6 +419,7 @@ h1{font-size:22px;font-weight:600;letter-spacing:.5px}
       <button type="button" id="slStop" hidden>停止</button>
       <label for="slTakes" style="margin:0">每句生成</label>
       <select id="slTakes"><option value="1">1 版</option><option value="2">2 版</option><option value="3">3 版</option></select>
+      <button type="button" id="slCheck" title="让「对齐与校对」组件把还没校对过的版本听一遍，和台词比对，标出可能念错的版本。新生成的句子会自动校对。">听写校对</button>
       <span class="muted" id="slCounts"></span>
     </div>
     <p id="slMsg" class="msg" role="status"></p>
@@ -425,9 +428,11 @@ h1{font-size:22px;font-weight:600;letter-spacing:.5px}
       <select id="slFilter">
         <option value="">全部</option><option value="todo">待生成</option><option value="stale">需重做</option>
         <option value="unpicked">未选定</option><option value="picked">已选定</option><option value="removed">已从剧本删除</option>
+        <option value="suspect">可能念错</option>
       </select>
       <span style="flex:1"></span>
       <select id="slExportLang" aria-label="导出哪种语言"></select>
+      <label style="margin:0" title="每句再出同名的 .srt、.vtt 字幕和 .json 时间表（逐字时间、2D 口型）。逐字时间要装「引擎」页的「对齐与校对」；没装就是整句字幕。"><input type="checkbox" id="slSubs"> 字幕和时间表</label>
       <label for="slPreset" style="margin:0">导出给</label>
       <select id="slPreset"></select>
       <button type="button" id="slExport">导出音频</button>
@@ -1616,7 +1621,8 @@ function slRender() {
     const c = lib.counts_by_lang[slCur()];
     $("slCounts").textContent = "共 " + lib.lines.length + " 句 · 待生成 " + c.todo + " · 需重做 " + c.stale
       + " · 未选定 " + c.unpicked + " · 已选定 " + c.picked + (c.removed ? " · 已从剧本删除 " + c.removed : "")
-      + (c.notext ? " · 没有译文 " + c.notext : "");
+      + (c.notext ? " · 没有译文 " + c.notext : "")
+      + (lib.suspects && lib.suspects[slCur()] ? " · 可能念错 " + lib.suspects[slCur()] : "");
   }
   const need = slNeed();
   $("slGo").textContent = need ? "生成需要的 " + need + " 句" : "都生成好了";
@@ -1687,8 +1693,9 @@ function slRenderLines() {
   const lib = sl.lib;
   const f = $("slFilter").value;
   const all = lib.lines;
+  const hit = (v) => f === "suspect" ? v.suspect : v.status === f;
   const shown = all.map((ln, i) => [ln, i]).filter(([ln]) => !f || (sl.lang === "*"
-    ? sl.lib.languages.some((L) => slV(ln, L).status === f) : slV(ln).status === f));
+    ? sl.lib.languages.some((L) => hit(slV(ln, L))) : hit(slV(ln))));
   const rows = shown.slice(0, SL_MAX_ROWS).map(([ln, i]) => slRow(ln, i));
   if (shown.length > SL_MAX_ROWS) rows.push(el("p", { className: "muted", textContent: "只显示了前 " + SL_MAX_ROWS + " 句，用上面的「只看」缩小范围。" }));
   if (!rows.length) rows.push(el("p", { className: "empty", textContent: f ? "没有这个状态的句子。" : "台词库是空的。" }));
@@ -1756,11 +1763,14 @@ function slRow(ln, i) {
     mid = el("div", {}, p);
     if (ln.direction) mid.append(el("div", { className: "sl-dir", textContent: "语气：" + ln.direction }));
     if (ln.perf && (ln.perf.emotion || ln.perf.speed)) mid.append(slPerfChip(ln.perf));
+    if (v.suspect) mid.append(slWarn(v));
   }
   const tools = el("div", { className: "sl-tools" });
   (v.takes || []).forEach((t, k) => {
+    const sus = (v.suspect_takes || [])[k];
     const b = el("button", { type: "button", textContent: String(k + 1), "aria-pressed": String(v.pick === k),
-      title: "点一下试听并选定这一版" });
+      className: sus ? "suspect" : "",
+      title: sus ? "这一版可能念错了，听写出来是：" + t.check.heard : "点一下试听并选定这一版" });
     b.onclick = async () => { slPlay([t.file]); if (v.pick !== k) await slPick(ln.id, k, false, L); };
     tools.append(b);
   });
@@ -1786,6 +1796,15 @@ function slRow(ln, i) {
     tools.append(x);
   }
   return el("div", { className: "sl-line" + (v.status === "removed" ? " removed" : "") }, st, mid, tools);
+}
+
+/* 听写校对：选中的版本（或还没选时所有版本）听写出来和台词对不上 */
+function slWarn(v) {
+  const k = (v.pick !== null && v.pick !== undefined) ? v.pick : 0;
+  const c = (v.takes[k] || {}).check || {};
+  return el("div", { className: "sl-warn" }, el("span", { textContent: "可能念错了，听写出来是：" }),
+    el("span", { textContent: "「" + (c.heard || "") + "」" }),
+    el("span", { textContent: v.takes.length > 1 ? "（换一版听听，或者 +2 版）" : "（点 +2 版再出几版）" }));
 }
 
 /* 句下的小字：开心 · 强 · ×1.1（分成几个文字节点，换界面语言时每段都能整条命中） */
@@ -1814,7 +1833,8 @@ function slRowAll(ln) {
     const play = el("button", { type: "button", textContent: "▶", "aria-label": "试听", disabled: !f });
     play.onclick = () => slPlay([f]);
     return el("div", { className: "sl-l" }, el("b", { textContent: slLangName(L) }),
-      el("span", { className: "sl-st " + v.status, textContent: SL_LABEL[v.status] }), t, play);
+      el("span", { className: "sl-st " + v.status, textContent: SL_LABEL[v.status] }), t, play,
+      v.suspect ? el("span", { className: "sl-warn", textContent: "可能念错", title: "听写出来是：" + (((v.takes[v.pick || 0] || {}).check || {}).heard || "") }) : "");
   });
   const tools = el("div", { className: "sl-tools" });
   const all = el("button", { type: "button", textContent: "▶ 连播各语言", title: "按语言顺序连着播放这一句的选定版本" });
@@ -1914,14 +1934,20 @@ async function slPollJob() {
   const running = !!j.running;
   $("slStop").hidden = !running;
   $("slGo").disabled = running || !slNeed();
+  $("slCheck").disabled = running;
   if (running) {
     sl.sawRunning = true;
-    $("slMsg").textContent = (j.phase || "生成中") + "：" + j.done + " / " + j.total + (j.current ? "（" + j.current + "）" : "");
+    $("slMsg").textContent = j.phase === "听写校对" ? "听写校对：" + j.current
+      : !j.total ? (j.phase || "听写校对中")
+      : (j.phase || "生成中") + "：" + j.done + " / " + j.total + (j.current ? "（" + j.current + "）" : "");
     sl.timer = setTimeout(slPollJob, 1000);
   } else if (sl.sawRunning) {          // 只报这次看着跑完的任务；打开页面时早已结束的不再报一遍
     sl.sawRunning = false;
     const failed = (j.failed || []).map((x) => x.id + (x.lang ? "（" + x.lang + "）" : "") + "：" + x["原因"]).join("；");
-    $("slMsg").textContent = (j.phase === "已停止" ? "已停止。" : "生成完了。") + (failed ? "失败的句子：" + failed : "");
+    const chk = j.checked ? "听写校对了 " + j.checked + " 版，" + (j.suspect ? "其中 " + j.suspect + " 版可能念错了（「只看」选「可能念错」）。" : "都对得上。")
+      : (j.check_note ? j.check_note + "。" : "");
+    $("slMsg").textContent = (j.phase === "已停止" ? "已停止。" : j.total ? "生成完了。" : "校对完了。") + chk
+      + (failed ? "失败的句子：" + failed : "");
     await slRefresh();
   }
   if (running && j.done !== sl.lastDone) { sl.lastDone = j.done; slRefresh(); }
@@ -1951,11 +1977,12 @@ async function slImport() {
 }
 
 async function slExport() {
-  $("slMsg").textContent = "正在导出…";
+  $("slMsg").textContent = $("slSubs").checked ? "正在导出…（第一次算逐字时间要加载对齐组件，会慢一些）" : "正在导出…";
   try {
     const r = await fetch("/api/script/" + encodeURIComponent(sl.file) + "/export", { method: "POST",
       headers: { ...SF_HEADERS, "Content-Type": "application/json" },
-      body: JSON.stringify({ preset: $("slPreset").value, langs: $("slExportLang").value ? [$("slExportLang").value] : [] }) });
+      body: JSON.stringify({ preset: $("slPreset").value, langs: $("slExportLang").value ? [$("slExportLang").value] : [],
+        subtitles: $("slSubs").checked }) });
     if (!r.ok) { const d = await r.json(); throw new Error(d.detail || "导出失败"); }
     const rep = JSON.parse(decodeURIComponent(r.headers.get("X-Export-Report") || "%7B%7D"));
     const blob = await r.blob();
@@ -2003,6 +2030,13 @@ $("slAddLang").onchange = async () => {
   await slSaveMeta({ add_languages: [code] });
   sl.lang = code;
   slRender();
+};
+$("slCheck").onclick = async () => {
+  try {
+    await api("/api/script/" + encodeURIComponent(sl.file) + "/check", "POST", { langs: sl.lang === "*" ? [] : [slCur()] });
+    $("slMsg").textContent = "";
+    slPollJob();
+  } catch (e) { $("slMsg").textContent = e.message; }
 };
 $("slStop").onclick = () => api("/api/script/" + encodeURIComponent(sl.file) + "/job/cancel", "POST").catch(() => {});
 $("slTakes").onchange = () => slSaveMeta({ takes: +$("slTakes").value });

@@ -24,7 +24,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import numpy as np
 
 parser = argparse.ArgumentParser()
-parser.add_argument("--engine", required=True, choices=["qwen", "irodori", "chatterbox", "cosyvoice"])
+parser.add_argument("--engine", required=True, choices=["qwen", "irodori", "chatterbox", "cosyvoice", "align"])
 parser.add_argument("--out-dir", required=True)
 parser.add_argument("--port", type=int, required=True)
 parser.add_argument("--repo", default=None, help="Irodori-TTS 代码所在目录")
@@ -482,12 +482,9 @@ class CosyVoice:
     # 所以拿它读韩语/法语时属于跨语言，必须走 cross_lingual。
     DEFAULT_REF_TEXT = "希望你以后能够做的比我还好呦。"
     DEFAULT_REF_LANG = "zh"
-    # cross-lingual 模式要在文本前面标语言。
-    # Fun-CosyVoice3 的 README 声明覆盖 9 种语言（中英日韩德西法意俄），
-    # 而它的 tokenizer 里这些标记全都在，所以之前只写 5 个是我漏了。
-    LANG_TAG = {"zh": "<|zh|>", "en": "<|en|>", "ja": "<|ja|>", "ko": "<|ko|>",
-                "de": "<|de|>", "es": "<|es|>", "fr": "<|fr|>", "it": "<|it|>",
-                "ru": "<|ru|>", "yue": "<|yue|>"}
+    # 注意：<|zh|> <|en|> 这种语言标记只有初代 CosyVoice 用。CosyVoice3 的官方示例里
+    # cross_lingual 只带 COSY_PREFIX，不标语言；标了它会把「zh」念出来
+    # （v0.3 听写校对实测：每句中文开头多出「ZH」「zh」「Zhi」）。
 
     def __init__(self):
         self.model = None
@@ -582,7 +579,6 @@ class CosyVoice:
             if not instruct.lower().startswith("you are a helpful assistant"):
                 instruct = "You are a helpful assistant. " + instruct
             instruct += "<|endofprompt|>"
-        tag = self.LANG_TAG.get((req.get("lang") or "zh").split("-")[0], "<|zh|>")
         pieces = []
         sr = getattr(self.model, "sample_rate", 24000)
         for chunk in split_sentences(req["text"], 300):
@@ -600,9 +596,8 @@ class CosyVoice:
                 gen = self.model.inference_zero_shot(
                     chunk, COSY_PREFIX + ref_text, ref, stream=False)
             else:
-                # 跨语言，或者不知道参考音频说了什么：标上语言走跨语种模式
-                gen = self.model.inference_cross_lingual(
-                    COSY_PREFIX + tag + chunk, ref, stream=False)
+                # 跨语言，或者不知道参考音频说了什么：走跨语种模式（CosyVoice3 不标语言）
+                gen = self.model.inference_cross_lingual(COSY_PREFIX + chunk, ref, stream=False)
             for j in gen:
                 a = j["tts_speech"]
                 a = a.detach().cpu().numpy() if hasattr(a, "detach") else np.asarray(a)
@@ -707,9 +702,96 @@ class Irodori:
         return np.concatenate(pieces[:-1]), sr
 
 
-ENGINE = Mock() if args.mock else {"qwen": Qwen, "irodori": Irodori,
-                                   "chatterbox": Chatterbox,
-                                   "cosyvoice": CosyVoice}[args.engine]()
+# ---------------- 对齐与校对（v0.3）----------------
+
+ALIGN_LANG = {"ja": "Japanese", "en": "English", "zh": "Chinese", "ko": "Korean", "fr": "French",
+              "es": "Spanish", "it": "Italian", "de": "German", "pt": "Portuguese", "ru": "Russian"}
+
+
+class Align:
+    """Qwen3-ForcedAligner-0.6B：已知台词 + 音频 → 每个字（词）的起止时间。
+    Qwen3-ASR-0.6B：听写，用来校对生成的版本有没有念错。两个都是 Apache 2.0。"""
+
+    ALIGNER = "Qwen/Qwen3-ForcedAligner-0.6B"
+    ASR = "Qwen/Qwen3-ASR-0.6B"
+
+    def __init__(self):
+        self.aligner = None
+        self.asr = None
+        self.dev = "cpu"
+
+    def _dtype(self):
+        import torch
+        return torch.bfloat16 if self.dev != "cpu" else torch.float32
+
+    def load(self):
+        from qwen_asr import Qwen3ForcedAligner
+        self.dev = pick_device()
+        set_device(self.dev)
+        self.aligner = Qwen3ForcedAligner.from_pretrained(self.ALIGNER, dtype=self._dtype(),
+                                                          device_map=self.dev if self.dev != "cpu" else "cpu")
+        self._load_asr()            # 两个都在「加载」阶段下好、载好：第一次听写不会卡在下载上超时
+
+    def _load_asr(self):
+        if self.asr is None:
+            from qwen_asr import Qwen3ASRModel
+            # 台词最长 5000 字；token 上限给小了，长句的听写会被截断，被误判成念错
+            self.asr = Qwen3ASRModel.from_pretrained(self.ASR, dtype=self._dtype(),
+                                                     device_map=self.dev if self.dev != "cpu" else "cpu",
+                                                     max_new_tokens=6144)
+
+    def align(self, path, text, lang):
+        import soundfile as sf
+        audio, sr = sf.read(path, dtype="float32", always_2d=False)
+        if audio.ndim > 1:
+            audio = audio.mean(axis=1)
+        res = self.aligner.align(audio=(audio, sr), text=text, language=ALIGN_LANG.get(lang, "English"))
+        # 返回 [ForcedAlignResult(items=[ForcedAlignItem(text, start_time, end_time), ...])]：
+        # 日语、英语按词，中文按字
+        r = res[0] if isinstance(res, (list, tuple)) and res else res
+        items = getattr(r, "items", r)
+        if items and isinstance(items[0], (list, tuple)):
+            items = items[0]
+        units = [{"text": getattr(x, "text", ""), "start": float(getattr(x, "start_time", 0) or 0),
+                  "end": float(getattr(x, "end_time", 0) or 0)} for x in items]
+        dur = len(audio) / sr
+        if units and max(u["end"] for u in units) > dur * 5:      # 万一单位是毫秒
+            for u in units:
+                u["start"] /= 1000.0
+                u["end"] /= 1000.0
+        return units, round(dur, 3)
+
+    def transcribe(self, path, lang):
+        self._load_asr()
+        res = self.asr.transcribe(audio=path, language=ALIGN_LANG.get(lang))
+        r = res[0] if isinstance(res, (list, tuple)) else res
+        return getattr(r, "text", str(r))
+
+
+class MockAlign:
+    """测试用：每个字（英文每个词）平均分配时间；听写原样返回一个固定句子。"""
+
+    def load(self):
+        STATE.update(device="mock")
+
+    def align(self, path, text, lang):
+        import soundfile as sf
+        info = sf.info(path)
+        toks = text.split() if lang not in ("ja", "zh") else [c for c in text if c.strip() and c not in "。、，！？!?.,"]
+        step = info.duration / max(1, len(toks))
+        return [{"text": t, "start": round(i * step, 3), "end": round((i + 0.9) * step, 3)}
+                for i, t in enumerate(toks)], round(info.duration, 3)
+
+    def transcribe(self, path, lang):
+        return os.environ.get("SHENGFANG_MOCK_ASR", "")
+
+
+if args.engine == "align":
+    ENGINE = MockAlign() if args.mock else Align()
+else:
+    ENGINE = Mock() if args.mock else {"qwen": Qwen, "irodori": Irodori,
+                                       "chatterbox": Chatterbox,
+                                       "cosyvoice": CosyVoice}[args.engine]()
 
 
 def load():
@@ -788,6 +870,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if not STATE["ready"]:
             return self._send(503, {"error": STATE["error"] or "模型还在加载"})
+        if args.engine == "align":
+            return self._align_post()
         try:
             req = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
             if not str(req.get("text", "")).strip():
@@ -802,6 +886,44 @@ class Handler(BaseHTTPRequestHandler):
             STATE["last_took"] = took
             print("GEN took=%ss audio=%ss ratio=%.2fx" % (took, seconds, (took / seconds) if seconds else 0), flush=True)
             self._send(200, {"file": name, "seconds": seconds, "took": took})
+        except Exception as e:
+            self._send(500, {"error": f"{type(e).__name__}: {e}"})
+
+    def _align_post(self):
+        """对齐组件：/align（file、text、lang → 逐字时间 + 元音）和 /transcribe（file、lang → 听写文字）。
+        file 只能是输出文件夹里的文件名。"""
+        try:
+            req = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+            name = os.path.basename(str(req.get("file") or ""))
+            path = os.path.join(OUT, name)
+            if not name or not os.path.isfile(path):
+                return self._send(404, {"error": "找不到音频文件"})
+            lang = str(req.get("lang") or "en")[:5]
+            t0 = time.time()
+            with LOCK:
+                if self.path.rstrip("/") == "/transcribe":
+                    heard = ENGINE.transcribe(path, lang)
+                    out = {"text": heard, "took": round(time.time() - t0, 2)}
+                    want = str(req.get("text") or "").strip()
+                    if want:                                    # 读音比对的库装在这个环境里
+                        try:
+                            import subs
+                            out["score"] = subs.check_score(want, heard, lang)
+                        except Exception as e:
+                            print("校对分数算不出来：%s" % e, flush=True)
+                    return self._send(200, out)
+                if self.path.rstrip("/") != "/align":
+                    return self._send(404, {"error": "没有这个接口"})
+                text = str(req.get("text") or "").strip()
+                if not text:
+                    return self._send(400, {"error": "文本不能为空"})
+                units, dur = ENGINE.align(path, text, lang)
+            try:
+                import subs                                     # 和本文件同目录
+                subs.reading_vowels(units, text, lang)
+            except Exception as e:                             # 读音库出问题不影响时间本身
+                print("读音推不出来：%s" % e, flush=True)
+            self._send(200, {"units": units, "duration": dur, "took": round(time.time() - t0, 2)})
         except Exception as e:
             self._send(500, {"error": f"{type(e).__name__}: {e}"})
 

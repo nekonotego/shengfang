@@ -86,9 +86,14 @@ WORKERS = {
         "title": "Irodori-TTS", "python": venv_python(IRODORI / ".venv"), "port": 7863, "setup": "setup_irodori",
         "cmd": [str(ROOT / "tts_worker.py"), "--engine", "irodori", "--repo", str(IRODORI)], "files": [],
     },
+    # 不是语音引擎：给台词库导出字幕时间、听写校对（v0.3）
+    "align": {
+        "title": "对齐与校对", "python": venv_python(ROOT / ".venv-align"), "port": 7866, "setup": "setup_align",
+        "cmd": [str(ROOT / "tts_worker.py"), "--engine", "align"], "files": [],
+    },
 }
 
-for _n in MOCK & {"qwen", "irodori", "chatterbox", "cosyvoice"}:
+for _n in MOCK & {"qwen", "irodori", "chatterbox", "cosyvoice", "align"}:
     WORKERS[_n]["python"] = Path(sys.executable)
     WORKERS[_n]["cmd"].append("--mock")
 _procs = {}
@@ -517,9 +522,16 @@ def last_error(name: str, keep: int = 3) -> str:
     return " / ".join(lines[-keep:])[:300]
 
 
+def worker_installed(name: str) -> bool:
+    """只看装没装（看文件），不碰网络。Windows 上连一个没人监听的本机端口要等约 2 秒，
+    台词库列表每个角色、每种语言都要问一次，用 worker_status 会拖到十几秒。"""
+    w = WORKERS[name]
+    return w["python"] is not None and all(f.exists() for f in w["files"])
+
+
 def worker_status(name: str) -> dict:
     w = WORKERS[name]
-    installed = w["python"] is not None and all(f.exists() for f in w["files"])
+    installed = worker_installed(name)
     st = {"installed": installed, "running": False, "ready": False, "error": None, "device": None,
           "title": w["title"], "load_seconds": None}
     if not installed:
@@ -591,6 +603,7 @@ def worker_stop(name: str) -> None:
     直接生成失败。收养来的进程不是本进程的子进程，所以请它自己退出（带令牌的
     /shutdown），老版本留下、不认 /shutdown 的，再按 pid 文件收掉。"""
     proc = _procs.pop(name, None)                 # 主动关掉的不算"意外退出"
+    print(f"[engine] 停 {name}", flush=True)
     if proc is not None and proc.poll() is None:
         proc.terminate()
     port = WORKERS[name]["port"]
@@ -655,6 +668,14 @@ def _worker_start_locked(name: str) -> None:
         pass
 
 
+_serving = {"on": False}
+
+
+@app.on_event("startup")
+def _mark_serving():
+    _serving["on"] = True
+
+
 @atexit.register
 def _stop_workers():
     for name, proc in list(_procs.items()):
@@ -664,13 +685,28 @@ def _stop_workers():
             (OUT / f"{name}.pid").unlink(missing_ok=True)
         except OSError:
             pass
-    # 收养来的引擎（上一轮留下的）不是本进程的子进程，terminate 管不到，请它自己退出
+    # 收养来的引擎（上一轮留下的）不是本进程的子进程，terminate 管不到，请它自己退出。
+    # 只有真正跑起来服务过的进程才这么做：启动器检查环境时会 import app 再退出，
+    # 那一下不能把正在被别的声坊用着的引擎关掉。
+    if not _serving["on"]:
+        return
     for name in WORKERS:
         if name not in _procs and _port_open(WORKERS[name]["port"]):
             try:
                 http_json(worker_url(name) + "/shutdown", data={}, timeout=2)
             except Exception:
                 pass
+
+
+def _cmdline(pid: int) -> str:
+    """Windows：某个进程的完整命令行；查不到返回空串。"""
+    try:
+        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
+                            f"(Get-CimInstance Win32_Process -Filter 'ProcessId={int(pid)}').CommandLine"],
+                           capture_output=True, text=True, timeout=20, creationflags=NO_WINDOW)
+        return (r.stdout or "").strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
 
 
 def reap_stale_workers(names=None) -> list:
@@ -691,14 +727,13 @@ def reap_stale_workers(names=None) -> list:
             f.unlink(missing_ok=True)
             continue
         alive_python = False
-        if os.name == "nt":
-            try:
-                r = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH", "/FO", "CSV"],
-                                   capture_output=True, text=True, timeout=10,
-                                   creationflags=NO_WINDOW)
-                alive_python = "python" in (r.stdout or "").lower()
-            except (OSError, subprocess.SubprocessError):
-                alive_python = False
+        if pid == os.getpid():
+            pass                                   # 系统把旧 pid 分给了本程序：绝不能杀自己
+        elif os.name == "nt":
+            # 只认命令行里确实是 tts_worker.py 的进程。pid 会被系统回收再分配，
+            # 只看「是不是 python」会误杀别的 python——包括另一个声坊本身
+            # （v0.3 实测：后台声坊在切换引擎时无声无息地消失）。
+            alive_python = "tts_worker.py" in _cmdline(pid)
         else:
             try:
                 os.kill(pid, 0)
@@ -706,6 +741,7 @@ def reap_stale_workers(names=None) -> list:
             except OSError:
                 alive_python = False
         if alive_python:
+            print(f"[reap] 收掉残留的 {name} 引擎进程 pid {pid}", flush=True)
             try:
                 if os.name == "nt":
                     subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True,
@@ -774,7 +810,7 @@ def voices():
     if speakers:
         vs = [{"id": str(st["id"]), "name": sp["name"], "gender": st["name"]} for sp in speakers for st in sp.get("styles", [])]
         result.append({"code": AIVIS_LANG, "label": "日本語 · AivisSpeech", "engine": "aivis", "voices": vs})
-    if worker_status("irodori")["installed"]:
+    if worker_installed("irodori"):
         vs = [{"id": "ref:" + c["id"], "name": c["name"], "gender": "我克隆的音色", "sex": None, "cloned": True}
               for c in load_clones() if c["engine"] == "irodori"]
         vs += [{"id": "custom", "name": "自己描述声音", "gender": "只用下面的描述", "sex": None}]
@@ -805,7 +841,7 @@ def voices():
         result.append({"code": "en-chatterbox", "label": "English · Chatterbox",
                        "engine": "chatterbox", "voices": cb_voices,
                        "instruct": "", "placeholder": ""})
-    if worker_status("qwen")["installed"]:
+    if worker_installed("qwen"):
         design = [{"id": "ref:" + c["id"], "name": c["name"], "gender": "我克隆的音色", "sex": None, "cloned": True}
                   for c in load_clones() if c["engine"] == "qwen"]
         design += [{"id": "design", "name": "自己描述声音", "gender": "只用下面的描述", "sex": None}]
@@ -1137,6 +1173,9 @@ SETUP_NOTES = {
     "qwen": "Qwen3-TTS（阿里，Apache 2.0）。负责韩语、法语、西班牙语、意大利语，"
             "中日英也能兜底。有预设音色，也能用文字描述声音。每个模型约 4.2 GB。",
     "irodori": "Irodori-TTS，日语主力，能做笑声叹气这类表情。下载量较大。",
+    "align": "对齐与校对（阿里 Qwen3-ForcedAligner 和 Qwen3-ASR，Apache 2.0）。不是语音引擎："
+             "台词库导出时给每个字算出起止时间，做字幕文件、逐字时间表和 2D 口型；"
+             "也用来听写生成的台词，找出念错的版本。不装也能导出整句字幕。约 2.5 GB。",
 }
 _installs: dict = {}
 
@@ -1193,7 +1232,7 @@ def engines_all():
 def engine_install(name: str):
     if name not in WORKERS:
         raise HTTPException(404, "没有这个引擎")
-    if worker_status(name)["installed"]:
+    if worker_installed(name):
         return engine_status(name)
     install_start(name)
     return engine_status(name)
@@ -1817,11 +1856,14 @@ class ExportRequest(BaseModel):
     start: int = Field(1, ge=0, le=99999)
 
 
-def prepare_export(p, *, mono, trim, rate, lufs, peak, fade_in, fade_out, bits):
+def prepare_export(p, *, mono, trim, rate, lufs, peak, fade_in, fade_out, bits, info=None):
     """按引擎规格处理一个文件：混单声道、掐静音、重采样、响度、淡入淡出、位深。
-    「导出」页和台词库导出共用，保证两边出来的东西一模一样。"""
+    「导出」页和台词库导出共用，保证两边出来的东西一模一样。
+    info 给了就记下开头掐掉了多少秒（trim_start），字幕时间要跟着往前挪。"""
     audio, sr = sf.read(str(p), dtype="float64")
     notes = []
+    if info is not None:
+        info["trim_start"] = 0.0
 
     if mono and audio.ndim == 2:
         audio = audio.mean(axis=1)
@@ -1830,6 +1872,8 @@ def prepare_export(p, *, mono, trim, rate, lufs, peak, fade_in, fade_out, bits):
         audio, (a, b) = apx.trim_silence(audio, sr)
         if a or b:
             notes.append(f"掐静音 {a:.0f}/{b:.0f}ms")
+        if info is not None:
+            info["trim_start"] = a / 1000.0
     if rate and rate != sr:
         audio = apx.resample(audio, sr, rate)
         notes.append(f"{sr}→{rate} Hz")
@@ -1976,14 +2020,16 @@ def regenerate(req: RegenRequest):
 # 以台词为单位：每句有 ID、角色、各语言的文本、状态和历次版本。
 # 纯逻辑在 script_lib.py，这里是读写、生成和导出。
 
-import script_lib as slib  # noqa: E402
+import script_lib as slib
+import subs  # noqa: E402
 
 SCRIPTS = ROOT / "scripts"
 SCRIPT_DRAFT = "_draft"
 MAX_IMPORT_BYTES = 5 * 1024 * 1024
 _script_lock = threading.Lock()
 _job = {"file": None, "running": False, "total": 0, "done": 0, "failed": [], "current": "",
-        "phase": "", "cancel": False, "started": None, "finished": None}
+        "phase": "", "cancel": False, "started": None, "finished": None,
+        "made": [], "checked": 0, "suspect": 0, "check_note": ""}
 
 
 def script_file(name: str) -> Path:
@@ -2037,7 +2083,7 @@ XLANG_CANDIDATES = {"ja": ["ja-irodori", "ja-qwen"], "en": ["en-chatterbox", "en
 def xlang_default(lang: str) -> str:
     cands = [t for t in XLANG_CANDIDATES.get(lang, []) if t in ENGINE_LANGS]
     for t in cands:
-        if worker_status(ENGINE_LANGS[t][0]).get("installed"):
+        if worker_installed(ENGINE_LANGS[t][0]):
             return t
     return cands[0] if cands else ""
 
@@ -2129,6 +2175,7 @@ def annotate(lib: dict) -> dict:
     cast_names = list(lib.get("cast") or {})
     fps = {(sp, L): voice_fp(speaker_settings(lib, sp, L)) for sp in cast_names for L in langs}
     counts = {L: {k: 0 for k in slib.STATUS_LABEL} for L in langs}
+    suspects = {L: 0 for L in langs}
     out = dict(lib)
     lines = []
     for ln in lib["lines"]:
@@ -2137,12 +2184,21 @@ def annotate(lib: dict) -> dict:
             st = slib.line_status(lib, ln, L, fps.get((ln.get("speaker"), L)))
             counts[L][st] += 1
             v = slib.view(lib, ln, L)
+            sus = [take_suspect(t, v["text"]) for t in v["takes"]]
+            pk = v["pick"]
+            # 「可能念错」：选中的那版被标了；还没选的话，所有版本都被标了
+            suspect = (bool(sus) and st not in ("removed", "stale", "notext")   # 要重做 / 已删的不算
+                       and (sus[pk] if pk is not None and pk < len(sus) else all(sus)))
+            suspects[L] += suspect
             per[L] = {"text": v["text"], "takes": v["takes"], "pick": v["pick"], "status": st,
-                      "assigned": fps.get((ln.get("speaker"), L)) is not None}
+                      "assigned": fps.get((ln.get("speaker"), L)) is not None,
+                      "suspect": suspect, "suspect_takes": sus}
         lines.append({**slib.view(lib, ln, p), "texts": ln.get("texts") or {}, "langs": per,
                       "perf": slib.norm_perf(ln.get("perf")),
-                      "status": per[p]["status"], "assigned": per[p]["assigned"]})
+                      "status": per[p]["status"], "assigned": per[p]["assigned"],
+                      "suspect": per[p]["suspect"]})
     out["lines"] = lines
+    out["suspects"] = suspects
     out["counts"] = counts[p]
     out["counts_by_lang"] = counts
     cast = {}
@@ -2422,9 +2478,53 @@ def generate_script(name: str, req: GenerateRequest):
         if _job["running"]:
             raise HTTPException(409, "已经有台词库在生成了")
         _job.update(file=lib["file"], running=True, total=len(targets), done=0, failed=[], current="",
-                    phase="准备中", cancel=False, started=time.strftime("%H:%M:%S"), finished=None)
+                    phase="准备中", cancel=False, started=time.strftime("%H:%M:%S"), finished=None,
+                    made=[], checked=0, suspect=0, check_note="")
     plan = [(ln["id"], L, req.more) for ln, L in targets]
     threading.Thread(target=_run_script_job, args=(lib["file"], plan), daemon=True).start()
+    return dict(_job)
+
+
+class CheckRequest(BaseModel):
+    langs: list[str] = []            # 不填 = 全部
+    redo: bool = False               # 已经听写过的也重来
+
+
+@app.post("/api/script/{name}/check")
+def check_script(name: str, req: CheckRequest):
+    """给已有的版本补做听写校对（比如装组件之前生成的）。"""
+    lib = load_script(name)
+    if not worker_installed("align"):
+        raise HTTPException(400, "要先在「引擎」页装「对齐与校对」组件")
+    langs = [x for x in (slib.lang_code(c) for c in req.langs) if x in lib["languages"]] or lib["languages"]
+    items = []
+    for ln in lib["lines"]:
+        if ln.get("removed"):
+            continue
+        for L in langs:
+            text = check_text((ln.get("texts") or {}).get(L, ""))
+            for t in (ln.get("takes") or {}).get(L, []):
+                if text and (req.redo or (t.get("check") or {}).get("text") != text):
+                    items.append((ln["id"], L, t["file"]))
+    if not items:
+        raise HTTPException(400, "没有要听写的版本：都校对过了")
+    with _script_lock:
+        if _job["running"]:
+            raise HTTPException(409, "已经有台词库在生成了")
+        _job.update(file=lib["file"], running=True, total=0, done=0, failed=[], current="",
+                    phase="准备中", cancel=False, started=time.strftime("%H:%M:%S"), finished=None,
+                    made=[], checked=0, suspect=0, check_note="")
+
+    def run():
+        try:
+            with busy("听写校对中"):
+                _check_takes(lib["file"], items)
+        except Exception as e:
+            _job["failed"].append({"id": "", "lang": "", "原因": f"{type(e).__name__}: {e}"})
+        finally:
+            _job.update(running=False, current="", phase="已停止" if _job["cancel"] else "完成",
+                        finished=time.strftime("%H:%M:%S"))
+    threading.Thread(target=run, daemon=True).start()
     return dict(_job)
 
 
@@ -2440,8 +2540,10 @@ def cancel_script_job(name: str):
     return dict(_job)
 
 
-def _wait_engine(engine: str) -> None:
-    """引擎没开就开，等到能用为止。第一次可能要下模型，所以等得久。"""
+def _wait_engine(engine: str, in_job: bool = True) -> None:
+    """引擎没开就开，等到能用为止。第一次可能要下模型，所以等得久。
+    in_job=False（导出、身份音频这种不在生成任务里的）：不看任务的「停止」，
+    否则上一次点过停止留下的标记会让这里一开始就放弃。"""
     st = worker_status(engine)
     if st["ready"]:
         return
@@ -2449,10 +2551,11 @@ def _wait_engine(engine: str) -> None:
         raise RuntimeError(st["error"])
     if not st["running"]:
         worker_start(engine)
-    _job["phase"] = f"正在加载 {WORKERS[engine]['title']}"
+    if in_job:
+        _job["phase"] = f"正在加载 {WORKERS[engine]['title']}"
     end = time.time() + 3600
     while time.time() < end:
-        if _job["cancel"]:
+        if in_job and _job["cancel"]:
             raise RuntimeError("已停止")
         st = worker_status(engine)
         if st["ready"]:
@@ -2477,6 +2580,14 @@ def _run_script_job(file: str, plan: list) -> None:
                 except Exception as e:      # 一句失败不该拖垮整场
                     _job["failed"].append({"id": line_id, "lang": lang, "原因": f"{type(e).__name__}: {e}"})
                 _job["done"] += 1
+            if _job["made"] and not _job["cancel"]:
+                if worker_installed("align"):
+                    try:
+                        _check_takes(file, _job["made"])  # 全部生成完再统一听写，免得来回切引擎
+                    except Exception as e:
+                        _job["check_note"] = f"听写校对没做成：{e}"
+                else:
+                    _job["check_note"] = "没装「对齐与校对」组件，没做听写校对"
     finally:
         _job.update(running=False, current="", phase="已停止" if _job["cancel"] else "完成",
                     finished=time.strftime("%H:%M:%S"))
@@ -2630,6 +2741,78 @@ def _generate_line(file: str, line_id: str, lang: str, more: int) -> None:
         if ln["pick"].get(lang) is None and len(ln["takes"][lang]) == 1:
             ln["pick"][lang] = 0                     # 只有一版就直接选它
         save_script(lib)
+    _job["made"].extend((line_id, lang, t["file"]) for t in new)
+
+
+# ---------- 听写校对（v0.3） ----------
+# 生成完让 Qwen3-ASR 听一遍，和台词比读音。差得多的版本标「可能念错」：漏字、多念、
+# 念成别的词、把情绪指示念出来，这些听感上一下就能发现，但几百句没人能一句句听。
+
+def check_text(text: str) -> str:
+    """字幕、对齐、校对用的台词：去掉 [0.5s] 这种停顿记号（那是给生成用的，不是要念的字）。"""
+    return re.sub(r"\s{2,}", " ", slib.PAUSE_RE.sub("", text or "")).strip()
+
+
+def take_suspect(take: dict, text: str) -> bool:
+    c = take.get("check") or {}
+    return c.get("text") == check_text(text) and (c.get("score") or 0) >= subs.MISREAD
+
+
+def _check_takes(file: str, items: list) -> None:
+    """items = [(台词 id, 语言, 文件名)]；结果记在版本上：check = {text, heard, score}。"""
+    _wait_engine("align")
+    _job["phase"] = "听写校对"
+    for i, (line_id, lang, fname) in enumerate(items):
+        if _job["cancel"]:
+            break
+        _job["current"] = f"听写 {i + 1}/{len(items)} · {line_id} · {lang}"
+        with _script_lock:
+            lib = load_script(file)
+        ln = next((x for x in lib["lines"] if x["id"] == line_id), None)
+        text = check_text(((ln or {}).get("texts") or {}).get(lang, ""))
+        if not text:
+            continue
+        try:
+            r = http_json(worker_url("align") + "/transcribe", {"file": fname, "lang": lang, "text": text},
+                          timeout=900)
+        except Exception as e:
+            _job["failed"].append({"id": line_id, "lang": lang, "原因": f"听写失败：{e}"})
+            continue
+        heard = (r.get("text") or "").strip()
+        # 读音比对要 pyopenjtalk / pypinyin，它们装在组件自己的环境里，所以分数由组件算；
+        # 声坊主程序没装，自己算只能逐字比（同音字、假名和汉字会被当成念错）
+        score = r["score"] if isinstance(r.get("score"), (int, float)) else subs.check_score(text, heard, lang)
+        _job["checked"] += 1
+        _job["suspect"] += score >= subs.MISREAD
+        with _script_lock:
+            lib = load_script(file)
+            ln = next((x for x in lib["lines"] if x["id"] == line_id), None)
+            for t in (ln or {}).get("takes", {}).get(lang, []):
+                if t.get("file") == fname:
+                    t["check"] = {"text": text, "heard": heard, "score": score}
+            if ln:
+                save_script(lib)
+
+
+def _align_take(file: str, line_id: str, lang: str, take: dict, text: str):
+    """某个版本的逐字时间（相对原始音频）。算过就用记下的，没算过就请对齐组件算，并记到版本上。"""
+    cached = take.get("align") or {}
+    if cached.get("text") == text and cached.get("units") is not None:
+        return cached["units"]
+    if _job["running"]:
+        raise RuntimeError("台词库正在生成，等它跑完再导出字幕时间")
+    _wait_engine("align", in_job=False)
+    r = http_json(worker_url("align") + "/align", {"file": take["file"], "text": text, "lang": lang}, timeout=300)
+    units = r.get("units") or []
+    with _script_lock:
+        cur = load_script(file)
+        ln = next((x for x in cur["lines"] if x["id"] == line_id), None)
+        for t in (ln or {}).get("takes", {}).get(lang, []):
+            if t.get("file") == take["file"]:
+                t["align"] = {"text": text, "units": units}
+        if ln:
+            save_script(cur)
+    return units
 
 
 class ScriptExportRequest(BaseModel):
@@ -2642,6 +2825,7 @@ class ScriptExportRequest(BaseModel):
     strip_prefix: bool = True       # 'line:1a64a5' -> '1a64a5.wav'
     by_lang: bool = True            # ja/1a64a5.wav
     langs: list[str] = []           # 导出哪几种语言；不填 = 全部
+    subtitles: bool = False         # 每句再出 srt / vtt / 时间表 json（v0.3）
 
 
 @app.post("/api/script/{name}/export")
@@ -2655,6 +2839,9 @@ def export_script(name: str, req: ScriptExportRequest):
     lufs = req.lufs if req.preset != "raw" else None
     langs = [x for x in (slib.lang_code(c) for c in req.langs) if x in lib["languages"]] or lib["languages"]
     multi = len(langs) > 1
+    align_installed = bool(req.subtitles and worker_installed("align"))
+    align_ok = align_installed
+    align_fail, suspect = [], []
     buf = io.BytesIO()
     used, skipped, rows = {}, [], []
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
@@ -2667,6 +2854,8 @@ def export_script(name: str, req: ScriptExportRequest):
                 skipped.append(f"{tag}：{slib.STATUS_LABEL[per['status']]}")
                 continue
             take = per["takes"][per["pick"]]
+            if per.get("suspect"):
+                suspect.append(f"{tag}：听写出来是「{(take.get('check') or {}).get('heard', '')}」")
             p = out_path(take["file"])
             if not p:
                 skipped.append(f"{tag}：音频文件找不到了")
@@ -2679,25 +2868,55 @@ def export_script(name: str, req: ScriptExportRequest):
                 skipped.append(f"{ln['id']}：导出名 {arc} 和 {used[arc]} 撞了")
                 continue
             used[arc] = ln["id"]
+            pinfo = {}
             audio, sr, sub, _ = prepare_export(p, mono=mono, trim=req.trim, rate=rate, lufs=lufs, peak=req.peak,
-                                               fade_in=req.fade_in, fade_out=req.fade_out, bits=bits)
+                                               fade_in=req.fade_in, fade_out=req.fade_out, bits=bits, info=pinfo)
             tmp = io.BytesIO()
             sf.write(tmp, audio, sr, subtype=sub, format="WAV")
             z.writestr(arc, tmp.getvalue())
+            bounds = subs.speech_bounds(audio, sr)
+            if req.subtitles:
+                units, said = None, check_text(per["text"])
+                if align_ok:
+                    try:
+                        units = _align_take(lib["file"], ln["id"], L, take, said)
+                    except Exception as e:           # 对齐失败不拖垮导出：这一句退回整句字幕
+                        align_fail.append(f"{tag}：{e}")
+                        if not worker_status("align").get("ready"):
+                            align_ok = False         # 组件起不来：后面的句子别再每句等一遍
+                dur = len(audio) / sr
+                shifted = [{**u, "start": max(0.0, min(dur, u["start"] - pinfo.get("trim_start", 0.0))),
+                            "end": max(0.0, min(dur, u["end"] - pinfo.get("trim_start", 0.0)))}
+                           for u in units] if units else None
+                base = arc[:-4]
+                items = subs.cues(said, shifted, bounds)
+                z.writestr(base + ".srt", subs.to_srt(items))
+                z.writestr(base + ".vtt", subs.to_vtt(items))
+                z.writestr(base + ".json", json.dumps(subs.timing_json(ln["id"], L, said, dur, bounds, shifted),
+                                                      ensure_ascii=False, indent=1))
             ws = WORKERS.get(ENGINE_LANGS.get(settings.get("lang", ""), ("",))[0], {})
             rows.append([ln["id"], ln["speaker"], per["text"], arc, round(len(audio) / sr, 2),
-                         ws.get("title", settings.get("lang", "")), take.get("seed"), L])
+                         ws.get("title", settings.get("lang", "")), take.get("seed"), L, bounds[0], bounds[1]])
         if not used:
             raise HTTPException(400, "没有可导出的句子：先生成并选定版本。" + ("；".join(skipped[:5])))
         mbuf = io.StringIO()
         w = csv.writer(mbuf, lineterminator="\n")
-        w.writerow(["id", "speaker", "text", "file", "seconds", "engine", "seed", "lang"])
+        w.writerow(["id", "speaker", "text", "file", "seconds", "engine", "seed", "lang",
+                    "speech_start", "speech_end"])
         w.writerows(rows)
         z.writestr("manifest.csv", "﻿" + mbuf.getvalue())
         note = [f"声坊台词库导出：{lib.get('name')}（{pre['label']}）", "", pre["note"], "",
                 f"共 {len(used)} 句。文件名就是台词 ID。", ""]
         if skipped:
             note += ["没有导出的句子：", *("  " + s for s in skipped)]
+        if suspect:
+            note += ["", "这些句子导出了，但听写校对标了「可能念错」，建议再听一下：", *("  " + s for s in suspect)]
+        if req.subtitles:
+            note += ["", "每句旁边有同名的 .srt、.vtt（字幕）和 .json（时间表：逐字时间和口型 A I U E O N）。"]
+            if not align_installed:
+                note += ["没装「对齐与校对」组件，字幕是整句一条，时间表里没有逐字时间和口型。"]
+            if align_fail:
+                note += ["这些句子没对齐上，退回整句字幕：", *("  " + s for s in align_fail)]
         z.writestr("导出说明.txt", "\n".join(note))
     fname = f"shengfang-{export_name(lib['file'], 'script')}-{req.preset}.zip"
     return Response(buf.getvalue(), media_type="application/zip",
@@ -2804,7 +3023,7 @@ def make_identity(name: str, req: IdentityRequest):
     engine = ENGINE_LANGS[tag][0]
     text = IDENTITY_TEXT.get(slib.lang_code(tag), IDENTITY_TEXT["en"])
     try:
-        _wait_engine(engine)
+        _wait_engine(engine, in_job=False)
     except RuntimeError as e:
         raise HTTPException(409, str(e))
     item = generate_one(TTSRequest(
@@ -2871,7 +3090,7 @@ if __name__ == "__main__":
     if stale:
         print("收掉了上次留下的引擎进程：%s" % "、".join(stale))
     # 主力日语引擎在后台先加载，省去第一次生成时的等待
-    if worker_status("irodori")["installed"]:
+    if worker_installed("irodori"):
         worker_start("irodori")
         print("正在后台预加载 Irodori…")
     print("声坊已启动：在浏览器打开 http://127.0.0.1:7860   （关闭本窗口即退出）")
