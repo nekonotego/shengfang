@@ -419,7 +419,7 @@ def test_subtitles_without_the_align_component_are_one_cue(env, monkeypatch):
     r = c.post("/api/script/s/export", headers=H, json={"preset": "ue5", "subtitles": True})
     z = zipfile.ZipFile(io.BytesIO(r.content))
     srt = z.read("ja/anna_001.srt").decode("utf-8")
-    assert srt.startswith("1\n00:00:00,") and "2\n" not in srt and "おはよう。今日は早いね。" in srt
+    assert srt.startswith("1\n00:00:00,") and "\n2\n" not in srt and "おはよう。今日は早いね。" in srt
     assert z.read("ja/anna_001.vtt").decode("utf-8").startswith("WEBVTT")
     t = json.loads(z.read("ja/anna_001.json"))
     assert "units" not in t and t["speech_end"] > t["speech_start"]
@@ -463,3 +463,90 @@ def test_align_take_caches_on_the_take(env, monkeypatch):
     take2 = c.get("/api/script/s").json()["lines"][0]["takes"][0]
     u2 = app._align_take("s", "anna_001", "ja", take2, "おはよう。")
     assert u1 == u2 and len(posts) == 1 and posts[0].endswith("/align")
+
+
+# ---------------- v0.3：听写校对 ----------------
+
+def _fake_asr(app, monkeypatch, heard_by_text):
+    """假的对齐组件：找到这个文件是哪句台词的版本，按台词给出「听到的」文字。"""
+    monkeypatch.setattr(app, "worker_status", lambda e: {"installed": True, "ready": True, "running": True})
+    posts = []
+
+    def fake_http(url, data=None, timeout=5, method=None):
+        posts.append(url)
+        assert url.endswith("/transcribe")
+        lib = app.load_script("s")
+        for ln in lib["lines"]:
+            for L, takes in ln["takes"].items():
+                if any(t["file"] == data["file"] for t in takes):
+                    return {"text": heard_by_text(ln["texts"][L])}
+        raise AssertionError(data)
+    monkeypatch.setattr(app, "http_json", fake_http)
+    return posts
+
+
+def test_generation_is_followed_by_a_listening_check(env, monkeypatch):
+    app, c, calls = env
+    _fake_long(app, monkeypatch, calls, seconds=1.0)
+    posts = _fake_asr(app, monkeypatch, lambda t: "請用小声說" + t if "眠い" in t else t)
+    c.post("/api/script/s/import", headers={**H, "X-Lang": "ja-irodori"},
+           content="Anna: おはよう。\nAnna: 眠い[0.5s]ね。".encode())
+    c.post("/api/script", headers=H, json={"file": "s", "cast": {"Anna": {"voice": "cap:f_calm30", "lang": "ja-irodori"}}})
+    c.post("/api/script/s/generate", headers=H, json={})
+    job = wait_job(c, "s")
+    assert job["checked"] == 2 and job["suspect"] == 1 and len(posts) == 2
+    lib = c.get("/api/script/s").json()
+    a, b = lib["lines"]
+    assert a["suspect"] is False and b["suspect"] is True and lib["suspects"]["ja"] == 1
+    chk = b["takes"][0]["check"]
+    assert chk["text"] == "眠いね。" and chk["score"] >= 0.25 and "請用小声" in chk["heard"]
+    # 改了台词，旧的校对就不算数了（版本也变「需重做」）
+    c.post("/api/script/s/line", headers=H, json={"id": b["id"], "text": "眠いよ。"})
+    assert c.get("/api/script/s").json()["lines"][1]["suspect"] is False
+
+
+def test_without_the_component_generation_skips_the_check(env, monkeypatch):
+    app, c, calls = env
+    c.post("/api/script/s/import", headers={**H, "X-Lang": "ja-irodori"}, content="Anna: おはよう。".encode())
+    c.post("/api/script", headers=H, json={"file": "s", "cast": {"Anna": {"voice": "cap:f_calm30", "lang": "ja-irodori"}}})
+    c.post("/api/script/s/generate", headers=H, json={})
+    job = wait_job(c, "s")
+    assert job["checked"] == 0 and "没装" in job["check_note"]
+    assert c.post("/api/script/s/check", headers=H, json={}).status_code == 400
+
+
+def test_check_endpoint_fills_in_old_takes_and_flags_by_pick(env, monkeypatch):
+    app, c, calls = env
+    _fake_long(app, monkeypatch, calls, seconds=1.0)
+    c.post("/api/script/s/import", headers={**H, "X-Lang": "ja-irodori"}, content="Anna: おはよう。".encode())
+    c.post("/api/script", headers=H, json={"file": "s", "takes": 2,
+                                           "cast": {"Anna": {"voice": "cap:f_calm30", "lang": "ja-irodori"}}})
+    c.post("/api/script/s/generate", headers=H, json={})
+    wait_job(c, "s")                                         # 没装组件：没校对
+    n = {"k": 0}
+
+    def heard(t):
+        n["k"] += 1
+        return t if n["k"] == 1 else "こんばんは"
+    _fake_asr(app, monkeypatch, heard)
+    assert c.post("/api/script/s/check", headers=H, json={}).status_code == 200
+    job = wait_job(c, "s")
+    assert job["checked"] == 2 and job["suspect"] == 1
+    ln = c.get("/api/script/s").json()["lines"][0]
+    assert ln["langs"]["ja"]["suspect_takes"] == [False, True]
+    assert ln["suspect"] is False                            # 还没选：不是所有版本都可疑
+    c.post("/api/script/s/pick", headers=H, json={"id": ln["id"], "take": 1})
+    assert c.get("/api/script/s").json()["lines"][0]["suspect"] is True
+    assert c.post("/api/script/s/check", headers=H, json={}).status_code == 400   # 都校对过了
+
+
+def test_pause_marks_stay_out_of_subtitles_and_alignment(env, monkeypatch):
+    app, c, calls = env
+    _gen_one(app, c, monkeypatch, calls, "眠い[0.3s]ね。")
+    monkeypatch.setattr(app, "worker_status", lambda e: {"installed": True, "ready": True, "running": True})
+    sent = []
+    monkeypatch.setattr(app, "_align_take", lambda f, i, L, t, text: sent.append(text) or [])
+    z = zipfile.ZipFile(io.BytesIO(c.post("/api/script/s/export", headers=H,
+                                          json={"preset": "ue5", "subtitles": True}).content))
+    assert sent == ["眠いね。"] and "眠いね。" in z.read("ja/anna_001.srt").decode("utf-8")
+    assert json.loads(z.read("ja/anna_001.json"))["text"] == "眠いね。"

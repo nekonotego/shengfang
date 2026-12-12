@@ -59,3 +59,17 @@ def test_mouth_track_closes_in_gaps_and_merges_short_shapes():
     assert [x["shape"] for x in m] == ["N", "A", "N", "O", "N"]
     assert m[0]["start"] == 0 and m[-1]["end"] == 1.5
     assert all(b["start"] == a["end"] for a, b in zip(m, m[1:]))
+
+
+def test_check_score_compares_readings_not_spelling():
+    assert subs.check_score("早啊，你今天起得真早。", "早啊你今天起的真早", "zh") == 0.0    # 同音字不算错
+    assert subs.check_score("Morning. You're up early.", "morning you're up early", "en") == 0.0
+    assert subs.check_score("你真的觉得这样就可以了吗？", "请用小声说你真的觉得", "zh") >= subs.MISREAD
+    assert subs.check_score("やあ。", "おはよう。", "ja") >= subs.MISREAD
+    assert subs.check_score("", "anything", "en") == 0.0
+
+
+def test_check_score_japanese_kanji_vs_kana():
+    pytest.importorskip("pyopenjtalk")
+    assert subs.check_score("今日は早いね。", "きょうははやいね", "ja") == 0.0
+    assert subs.check_score("今日は早いね。", "今日は早いね今日は早いね", "ja") >= 0.9   # 念了两遍

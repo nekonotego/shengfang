@@ -299,3 +299,47 @@ def timing_json(line_id: str, lang: str, text: str, duration: float, bounds: tup
         d["units"] = [{"text": u["text"], "start": round(u["start"], 3), "end": round(u["end"], 3)} for u in units]
         d["mouth"] = mouth_track(units, duration)
     return d
+
+
+# ---------------------------------------------------------------- 听写校对
+
+def _norm_for_check(text: str, lang: str) -> list:
+    """把台词和听写结果化成可比的单位：日语比读音（假名），中文比拼音（不带声调），英文比单词。
+    这样「今日」和「きょう」、同音的不同汉字不会被当成念错。"""
+    t = text.strip()
+    if lang == "ja":
+        try:
+            import pyopenjtalk
+            t = pyopenjtalk.g2p(t, kana=True)
+        except Exception:
+            pass
+        return [c for c in t if c.strip() and c not in PUNCT and c not in "「」『』ー・、。！？"]
+    if lang == "zh":
+        chars = [c for c in t if "一" <= c <= "鿿" or c.isalnum()]
+        try:
+            from pypinyin import Style, lazy_pinyin
+            return lazy_pinyin("".join(chars), style=Style.NORMAL)
+        except Exception:
+            return chars
+    return re.findall(r"[a-z0-9']+", t.lower())
+
+
+def _edit_distance(a: list, b: list) -> int:
+    prev = list(range(len(b) + 1))
+    for i, x in enumerate(a, 1):
+        cur = [i]
+        for j, y in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (x != y)))
+        prev = cur
+    return prev[-1]
+
+
+def check_score(text: str, heard: str, lang: str) -> float:
+    """听写和台词差多少：0 = 一样，1 = 全不一样（可以超过 1，比如念了两遍）。"""
+    a, b = _norm_for_check(text, lang), _norm_for_check(heard, lang)
+    if not a:
+        return 0.0
+    return round(_edit_distance(a, b) / len(a), 3)
+
+
+MISREAD = 0.25       # 差到这个程度就标「可能念错」

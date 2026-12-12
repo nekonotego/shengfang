@@ -516,7 +516,24 @@
     "每句再出同名的 .srt、.vtt 字幕和 .json 时间表（逐字时间、2D 口型）。逐字时间要装「引擎」页的「对齐与校对」；没装就是整句字幕。": "Also writes .srt and .vtt subtitles and a .json timing sheet (per-character timing, 2D mouth shapes) next to each line. Per-character timing needs the “Align & check” component on the Engines page; without it you get one subtitle per line.",
     "正在导出…（第一次算逐字时间要加载对齐组件，会慢一些）": "Exporting… (the first per-character timing loads the align component, so it takes a little longer)",
     "对齐与校对": "Align & check",
-    "对齐与校对（阿里 Qwen3-ForcedAligner 和 Qwen3-ASR，Apache 2.0）。不是语音引擎：台词库导出时给每个字算出起止时间，做字幕文件、逐字时间表和 2D 口型；也用来听写生成的台词，找出念错的版本。不装也能导出整句字幕。约 2.5 GB。": "Align & check (Alibaba's Qwen3-ForcedAligner and Qwen3-ASR, Apache 2.0). Not a voice engine: when exporting a line library it works out when each character starts and ends, for subtitle files, per-character timing sheets and 2D mouth shapes; it also transcribes generated lines to find takes that misread the text. Without it you can still export one subtitle per line. About 2.5 GB."
+    "对齐与校对（阿里 Qwen3-ForcedAligner 和 Qwen3-ASR，Apache 2.0）。不是语音引擎：台词库导出时给每个字算出起止时间，做字幕文件、逐字时间表和 2D 口型；也用来听写生成的台词，找出念错的版本。不装也能导出整句字幕。约 2.5 GB。": "Align & check (Alibaba's Qwen3-ForcedAligner and Qwen3-ASR, Apache 2.0). Not a voice engine: when exporting a line library it works out when each character starts and ends, for subtitle files, per-character timing sheets and 2D mouth shapes; it also transcribes generated lines to find takes that misread the text. Without it you can still export one subtitle per line. About 2.5 GB.",
+    /* v0.3 听写校对 */
+    "可能念错": "May be misread",
+    "听写校对": "Listening check",
+    "让「对齐与校对」组件把还没校对过的版本听一遍，和台词比对，标出可能念错的版本。新生成的句子会自动校对。": "Has the “Align & check” component listen to takes that haven't been checked yet, compare them with the script, and flag takes that may be misread. Newly generated lines are checked automatically.",
+    "可能念错了，听写出来是：": "May be misread. Heard as: ",
+    "（换一版听听，或者 +2 版）": " (try another take, or +2 takes)",
+    "（点 +2 版再出几版）": " (click +2 takes for more)",
+    "这一版可能念错了，听写出来是：": "This take may be misread. Heard as: ",
+    "听写出来是：": "Heard as: ",
+    "校对完了。": "Check finished. ",
+    "都对得上。": "all match the script.",
+    "没装「对齐与校对」组件，没做听写校对": "The “Align & check” component isn't installed, so no listening check was done",
+    "听写校对没做成：": "Listening check failed: ",
+    "听写失败：": "Transcription failed: ",
+    "要先在「引擎」页装「对齐与校对」组件": "Install the “Align & check” component on the Engines page first",
+    "没有要听写的版本：都校对过了": "Nothing to check: every take has already been checked",
+    "听写校对中": "Checking by listening"
   };
 
   var JA = {
@@ -999,7 +1016,24 @@
     "每句再出同名的 .srt、.vtt 字幕和 .json 时间表（逐字时间、2D 口型）。逐字时间要装「引擎」页的「对齐与校对」；没装就是整句字幕。": "各セリフの横に同名の .srt・.vtt 字幕と .json タイミング表（1 文字ごとの時間、2D の口パク）も書き出します。1 文字ごとの時間には「エンジン」ページの「アラインと校正」が必要です。入っていなければ 1 行 1 字幕になります。",
     "正在导出…（第一次算逐字时间要加载对齐组件，会慢一些）": "書き出し中…（最初の 1 文字ごとの時間計算ではアライン部品を読み込むので少し時間がかかります）",
     "对齐与校对": "アラインと校正",
-    "对齐与校对（阿里 Qwen3-ForcedAligner 和 Qwen3-ASR，Apache 2.0）。不是语音引擎：台词库导出时给每个字算出起止时间，做字幕文件、逐字时间表和 2D 口型；也用来听写生成的台词，找出念错的版本。不装也能导出整句字幕。约 2.5 GB。": "アラインと校正（Alibaba の Qwen3-ForcedAligner と Qwen3-ASR、Apache 2.0）。音声エンジンではありません。セリフ帳の書き出し時に 1 文字ごとの開始・終了時刻を求め、字幕ファイル・タイミング表・2D の口パクを作ります。生成したセリフを書き起こして読み間違いのテイクを見つけるのにも使います。入れなくても 1 行 1 字幕は書き出せます。約 2.5 GB。"
+    "对齐与校对（阿里 Qwen3-ForcedAligner 和 Qwen3-ASR，Apache 2.0）。不是语音引擎：台词库导出时给每个字算出起止时间，做字幕文件、逐字时间表和 2D 口型；也用来听写生成的台词，找出念错的版本。不装也能导出整句字幕。约 2.5 GB。": "アラインと校正（Alibaba の Qwen3-ForcedAligner と Qwen3-ASR、Apache 2.0）。音声エンジンではありません。セリフ帳の書き出し時に 1 文字ごとの開始・終了時刻を求め、字幕ファイル・タイミング表・2D の口パクを作ります。生成したセリフを書き起こして読み間違いのテイクを見つけるのにも使います。入れなくても 1 行 1 字幕は書き出せます。約 2.5 GB。",
+    /* v0.3 听写校对 */
+    "可能念错": "読み間違いの疑い",
+    "听写校对": "聞き取り校正",
+    "让「对齐与校对」组件把还没校对过的版本听一遍，和台词比对，标出可能念错的版本。新生成的句子会自动校对。": "「アラインと校正」部品に未校正のテイクを聞き取らせ、台本と比べて読み間違いの疑いがあるテイクに印を付けます。新しく生成した行は自動で校正されます。",
+    "可能念错了，听写出来是：": "読み間違いの疑い。聞き取り結果：",
+    "（换一版听听，或者 +2 版）": "（別のテイクを聞くか、+2 テイク）",
+    "（点 +2 版再出几版）": "（+2 テイクで追加生成）",
+    "这一版可能念错了，听写出来是：": "このテイクは読み間違いの疑いがあります。聞き取り結果：",
+    "听写出来是：": "聞き取り結果：",
+    "校对完了。": "校正が終わりました。",
+    "都对得上。": "すべて台本と一致しました。",
+    "没装「对齐与校对」组件，没做听写校对": "「アラインと校正」部品が入っていないため、聞き取り校正はしていません",
+    "听写校对没做成：": "聞き取り校正に失敗しました：",
+    "听写失败：": "聞き取りに失敗しました：",
+    "要先在「引擎」页装「对齐与校对」组件": "先に「エンジン」ページで「アラインと校正」部品を入れてください",
+    "没有要听写的版本：都校对过了": "聞き取るテイクがありません：すべて校正済みです",
+    "听写校对中": "聞き取り校正中"
   };
 
   /* 夹着数字的拼接串没法整串当键（「语音 · 7.4s」里的秒数每次都不一样），
@@ -1036,6 +1070,11 @@
     [/。跳过：/,          { en: ". Skipped: ",    ja: "。スキップ：" }],
     /* 上面几条换成英文后，句末还挂着中文句号 */
     [/([A-Za-z0-9)])。$/, { en: "$1.",            ja: "$1。" }],
+    [/^听写校对：听写 (\d+)\/(\d+) · /, { en: "Listening check: $1/$2 · ", ja: "聞き取り校正：$1/$2 · " }],
+    [/听写校对了 (\d+) 版，/, { en: " Checked $1 takes by listening: ", ja: "聞き取り校正 $1 テイク：" }],
+    [/其中 (\d+) 版可能念错了（「只看」选「可能念错」）。/,
+                         { en: "$1 may be misread (pick “May be misread” under Show only). ",
+                           ja: "うち $1 テイクに読み間違いの疑い（「表示」で「読み間違いの疑い」を選択）。" }],
     [/^导出了 (\d+) 句。/, { en: "Exported $1 lines. ", ja: "$1 行を書き出しました。" }],
     [/没导出 (\d+) 句，原因写在 zip 里的「导出说明.txt」。/,
                          { en: "$1 not exported; the reasons are in 导出说明.txt inside the zip.",

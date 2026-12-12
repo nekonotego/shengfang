@@ -1997,7 +1997,8 @@ SCRIPT_DRAFT = "_draft"
 MAX_IMPORT_BYTES = 5 * 1024 * 1024
 _script_lock = threading.Lock()
 _job = {"file": None, "running": False, "total": 0, "done": 0, "failed": [], "current": "",
-        "phase": "", "cancel": False, "started": None, "finished": None}
+        "phase": "", "cancel": False, "started": None, "finished": None,
+        "made": [], "checked": 0, "suspect": 0, "check_note": ""}
 
 
 def script_file(name: str) -> Path:
@@ -2143,6 +2144,7 @@ def annotate(lib: dict) -> dict:
     cast_names = list(lib.get("cast") or {})
     fps = {(sp, L): voice_fp(speaker_settings(lib, sp, L)) for sp in cast_names for L in langs}
     counts = {L: {k: 0 for k in slib.STATUS_LABEL} for L in langs}
+    suspects = {L: 0 for L in langs}
     out = dict(lib)
     lines = []
     for ln in lib["lines"]:
@@ -2151,12 +2153,21 @@ def annotate(lib: dict) -> dict:
             st = slib.line_status(lib, ln, L, fps.get((ln.get("speaker"), L)))
             counts[L][st] += 1
             v = slib.view(lib, ln, L)
+            sus = [take_suspect(t, v["text"]) for t in v["takes"]]
+            pk = v["pick"]
+            # 「可能念错」：选中的那版被标了；还没选的话，所有版本都被标了
+            suspect = bool(sus) and (sus[pk] if pk is not None and pk < len(sus) else all(sus))
+            if suspect and st not in ("removed", "stale"):
+                suspects[L] += 1
             per[L] = {"text": v["text"], "takes": v["takes"], "pick": v["pick"], "status": st,
-                      "assigned": fps.get((ln.get("speaker"), L)) is not None}
+                      "assigned": fps.get((ln.get("speaker"), L)) is not None,
+                      "suspect": suspect, "suspect_takes": sus}
         lines.append({**slib.view(lib, ln, p), "texts": ln.get("texts") or {}, "langs": per,
                       "perf": slib.norm_perf(ln.get("perf")),
-                      "status": per[p]["status"], "assigned": per[p]["assigned"]})
+                      "status": per[p]["status"], "assigned": per[p]["assigned"],
+                      "suspect": per[p]["suspect"]})
     out["lines"] = lines
+    out["suspects"] = suspects
     out["counts"] = counts[p]
     out["counts_by_lang"] = counts
     cast = {}
@@ -2436,9 +2447,53 @@ def generate_script(name: str, req: GenerateRequest):
         if _job["running"]:
             raise HTTPException(409, "已经有台词库在生成了")
         _job.update(file=lib["file"], running=True, total=len(targets), done=0, failed=[], current="",
-                    phase="准备中", cancel=False, started=time.strftime("%H:%M:%S"), finished=None)
+                    phase="准备中", cancel=False, started=time.strftime("%H:%M:%S"), finished=None,
+                    made=[], checked=0, suspect=0, check_note="")
     plan = [(ln["id"], L, req.more) for ln, L in targets]
     threading.Thread(target=_run_script_job, args=(lib["file"], plan), daemon=True).start()
+    return dict(_job)
+
+
+class CheckRequest(BaseModel):
+    langs: list[str] = []            # 不填 = 全部
+    redo: bool = False               # 已经听写过的也重来
+
+
+@app.post("/api/script/{name}/check")
+def check_script(name: str, req: CheckRequest):
+    """给已有的版本补做听写校对（比如装组件之前生成的）。"""
+    lib = load_script(name)
+    if not worker_status("align").get("installed"):
+        raise HTTPException(400, "要先在「引擎」页装「对齐与校对」组件")
+    langs = [x for x in (slib.lang_code(c) for c in req.langs) if x in lib["languages"]] or lib["languages"]
+    items = []
+    for ln in lib["lines"]:
+        if ln.get("removed"):
+            continue
+        for L in langs:
+            text = check_text((ln.get("texts") or {}).get(L, ""))
+            for t in (ln.get("takes") or {}).get(L, []):
+                if text and (req.redo or (t.get("check") or {}).get("text") != text):
+                    items.append((ln["id"], L, t["file"]))
+    if not items:
+        raise HTTPException(400, "没有要听写的版本：都校对过了")
+    with _script_lock:
+        if _job["running"]:
+            raise HTTPException(409, "已经有台词库在生成了")
+        _job.update(file=lib["file"], running=True, total=0, done=0, failed=[], current="",
+                    phase="准备中", cancel=False, started=time.strftime("%H:%M:%S"), finished=None,
+                    made=[], checked=0, suspect=0, check_note="")
+
+    def run():
+        try:
+            with busy("听写校对中"):
+                _check_takes(lib["file"], items)
+        except Exception as e:
+            _job["failed"].append({"id": "", "lang": "", "原因": f"{type(e).__name__}: {e}"})
+        finally:
+            _job.update(running=False, current="", phase="已停止" if _job["cancel"] else "完成",
+                        finished=time.strftime("%H:%M:%S"))
+    threading.Thread(target=run, daemon=True).start()
     return dict(_job)
 
 
@@ -2491,6 +2546,14 @@ def _run_script_job(file: str, plan: list) -> None:
                 except Exception as e:      # 一句失败不该拖垮整场
                     _job["failed"].append({"id": line_id, "lang": lang, "原因": f"{type(e).__name__}: {e}"})
                 _job["done"] += 1
+            if _job["made"] and not _job["cancel"]:
+                if worker_status("align").get("installed"):
+                    try:
+                        _check_takes(file, _job["made"])  # 全部生成完再统一听写，免得来回切引擎
+                    except Exception as e:
+                        _job["check_note"] = f"听写校对没做成：{e}"
+                else:
+                    _job["check_note"] = "没装「对齐与校对」组件，没做听写校对"
     finally:
         _job.update(running=False, current="", phase="已停止" if _job["cancel"] else "完成",
                     finished=time.strftime("%H:%M:%S"))
@@ -2644,6 +2707,54 @@ def _generate_line(file: str, line_id: str, lang: str, more: int) -> None:
         if ln["pick"].get(lang) is None and len(ln["takes"][lang]) == 1:
             ln["pick"][lang] = 0                     # 只有一版就直接选它
         save_script(lib)
+    _job["made"].extend((line_id, lang, t["file"]) for t in new)
+
+
+# ---------- 听写校对（v0.3） ----------
+# 生成完让 Qwen3-ASR 听一遍，和台词比读音。差得多的版本标「可能念错」：漏字、多念、
+# 念成别的词、把情绪指示念出来，这些听感上一下就能发现，但几百句没人能一句句听。
+
+def check_text(text: str) -> str:
+    """字幕、对齐、校对用的台词：去掉 [0.5s] 这种停顿记号（那是给生成用的，不是要念的字）。"""
+    return re.sub(r"\s{2,}", " ", slib.PAUSE_RE.sub("", text or "")).strip()
+
+
+def take_suspect(take: dict, text: str) -> bool:
+    c = take.get("check") or {}
+    return c.get("text") == check_text(text) and (c.get("score") or 0) >= subs.MISREAD
+
+
+def _check_takes(file: str, items: list) -> None:
+    """items = [(台词 id, 语言, 文件名)]；结果记在版本上：check = {text, heard, score}。"""
+    _wait_engine("align")
+    _job["phase"] = "听写校对"
+    for i, (line_id, lang, fname) in enumerate(items):
+        if _job["cancel"]:
+            break
+        _job["current"] = f"听写 {i + 1}/{len(items)} · {line_id} · {lang}"
+        with _script_lock:
+            lib = load_script(file)
+        ln = next((x for x in lib["lines"] if x["id"] == line_id), None)
+        text = check_text(((ln or {}).get("texts") or {}).get(lang, ""))
+        if not text:
+            continue
+        try:
+            r = http_json(worker_url("align") + "/transcribe", {"file": fname, "lang": lang}, timeout=300)
+        except Exception as e:
+            _job["failed"].append({"id": line_id, "lang": lang, "原因": f"听写失败：{e}"})
+            continue
+        heard = (r.get("text") or "").strip()
+        score = subs.check_score(text, heard, lang)
+        _job["checked"] += 1
+        _job["suspect"] += score >= subs.MISREAD
+        with _script_lock:
+            lib = load_script(file)
+            ln = next((x for x in lib["lines"] if x["id"] == line_id), None)
+            for t in (ln or {}).get("takes", {}).get(lang, []):
+                if t.get("file") == fname:
+                    t["check"] = {"text": text, "heard": heard, "score": score}
+            if ln:
+                save_script(lib)
 
 
 def _align_take(file: str, line_id: str, lang: str, take: dict, text: str):
@@ -2725,10 +2836,10 @@ def export_script(name: str, req: ScriptExportRequest):
             z.writestr(arc, tmp.getvalue())
             bounds = subs.speech_bounds(audio, sr)
             if req.subtitles:
-                units = None
+                units, said = None, check_text(per["text"])
                 if align_ok:
                     try:
-                        units = _align_take(lib["file"], ln["id"], L, take, per["text"])
+                        units = _align_take(lib["file"], ln["id"], L, take, said)
                     except Exception as e:           # 对齐失败不拖垮导出：这一句退回整句字幕
                         align_fail.append(f"{tag}：{e}")
                 dur = len(audio) / sr
@@ -2736,10 +2847,10 @@ def export_script(name: str, req: ScriptExportRequest):
                             "end": max(0.0, min(dur, u["end"] - pinfo.get("trim_start", 0.0)))}
                            for u in units] if units else None
                 base = arc[:-4]
-                items = subs.cues(per["text"], shifted, bounds)
+                items = subs.cues(said, shifted, bounds)
                 z.writestr(base + ".srt", subs.to_srt(items))
                 z.writestr(base + ".vtt", subs.to_vtt(items))
-                z.writestr(base + ".json", json.dumps(subs.timing_json(ln["id"], L, per["text"], dur, bounds, shifted),
+                z.writestr(base + ".json", json.dumps(subs.timing_json(ln["id"], L, said, dur, bounds, shifted),
                                                       ensure_ascii=False, indent=1))
             ws = WORKERS.get(ENGINE_LANGS.get(settings.get("lang", ""), ("",))[0], {})
             rows.append([ln["id"], ln["speaker"], per["text"], arc, round(len(audio) / sr, 2),
