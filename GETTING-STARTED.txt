@@ -47,15 +47,16 @@ All four engines installed take about 23 GB, models included.
 
 What you can do with it
 -----------------------
-- Synthesis: pick a language and a voice, type the line, generate
-- Characters: save a voice as a character, and that character always sounds the same
-- Line library: paste "Name: line" rows (or import a CSV / Yarn Spinner strings table).
-  Every line gets a fixed ID and the exported file is named after it. Re-import an edited
-  script and only the changed lines need redoing.
+- Line library (the app opens here): paste "Name: line" rows (or import a CSV / Yarn
+  Spinner strings table). Every line gets a fixed ID and the exported file is named after
+  it. Re-import an edited script and only the changed lines need redoing. Add English,
+  Chinese and more, and a character keeps the same voice in every language; set emotion
+  and speed per line; export subtitles and timing. Keys: up/down move, Space plays, 1-9 picks.
+- Voice lab: pick a voice, type a line, generate; save one you like as a character so it
+  always sounds the same
 - Timeline: import a video and line the speech up against the picture
-- Export: convert to what UE5 / Unity / Wwise / FMOD want — sample rate, bit
-          depth and a single loudness target — then package under a naming
-          pattern, ready to drop into a project
+- History (bottom left): everything you generated; also exports clips the way UE5 / Unity /
+  Wwise / FMOD want them (sample rate, bit depth, one loudness target, a naming pattern)
 
 Licence and commercial use
 --------------------------

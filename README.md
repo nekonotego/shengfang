@@ -77,11 +77,25 @@ whose licences allow commercial use; the timeline already has tracks waiting for
   different person, so those characters get one take until you press **Lock voice**, which turns
   their longest picked line into a reference clip. `sfbuild.py` does the export from the
   command line (see below).
+  - **Several languages, one voice.** Add English or Chinese next to the original Japanese
+    (or any other order). Each character reads a ten-second *identity clip* once; every other
+    language clones it, so the same character sounds like the same person in each language.
+  - **Performance per line.** Emotion, intensity and speed for a line, and pauses written into
+    the text as `[0.5s]`. Each engine gets the cue in the form it understands.
+  - **Subtitles and timing.** Exports can carry a `.srt`, `.vtt` and `.json` per line, with
+    per-character timing and 2D mouth shapes (A I U E O and closed), for subtitle systems and
+    lip flaps. Needs the optional *Align & check* component (about 2.5 GB); without it you get
+    one subtitle per line.
+  - **Listening check.** With the same component installed, every new take is transcribed and
+    compared with the script by pronunciation. Takes that drop words, repeat themselves or read
+    the stage direction aloud are flagged *may be misread* before you export them.
+  - **Keyboard.** ↑ ↓ move between lines, Space plays, 1–9 picks a take, Enter edits the line,
+    Ctrl+Enter saves.
 - **Export for a game engine** — convert to what UE5, Unity, Wwise or FMOD expect (sample
   rate, bit depth, mono) and align every clip to one loudness target measured per
   ITU-R BS.1770-4, the same standard those engines use, so nothing needs re-levelling after
   import. Files are named from a pattern you control.
-- **Timeline** — the app opens here. Import a video, drop clips onto the track, drag them
+- **Timeline** — import a video, drop clips onto the track, drag them
   into position and preview against the picture. Clips draw their own waveform, so you can
   see where the sound actually is instead of guessing. Generate new speech from a panel
   beside the timeline — what you make lands on the playhead without leaving the page. Projects save and reopen, and an autosave restores
@@ -89,10 +103,11 @@ whose licences allow commercial use; the timeline already has tracks waiting for
   PATH — a copy of the video with the audio muxed in.
 - **Engines tab** — install each engine with a button; the installer log streams into the page.
 
-Five tabs, opening on 对轨 (timeline): 对轨 / 语音合成 (speech) / 台词库 (line library) /
-导出 (export) / 引擎 (engines). The interface switches between Chinese, English and Japanese
-from the language menu at the bottom of the sidebar; this README and the getting-started notes
-come in the same three languages.
+Four tabs, opening on the line library: 台词库 (line library) / 试音 (voice lab) /
+对轨 (timeline) / 引擎 (engines). Everything you have generated is in the History drawer at the
+bottom of the sidebar, which is also where clips are exported for a game engine. The interface
+switches between Chinese, English and Japanese from the language menu under it; this README and
+the getting-started notes come in the same three languages.
 
 ### Exporting from the command line
 
@@ -103,6 +118,7 @@ script. It uses only the Python standard library.
 python sfbuild.py chapter1                          # export the library named chapter1 (UE5 preset)
 python sfbuild.py dialogue.csv --generate           # import or update the script, generate what is missing, export
 python sfbuild.py chapter1 --preset unity --out D:\Game\Assets\VO
+python sfbuild.py chapter1 --langs en,zh --subtitles  # only English and Chinese, with subtitles and timing
 ```
 
 It exits with 2 if some lines were not exported (the reasons are in `导出说明.txt` in the output
@@ -428,12 +444,17 @@ non-commercial models were left out, are in [THIRD_PARTY.md](THIRD_PARTY.md).
 
 另外带一个 Kokoro 用来快速预览时序，它不像真人——其他几个就是为这个加的。
 
-**能做什么**：**对轨**是主场——导入视频，把语音摆到轨上拖着对位，片段上画着波形所以看得见
-声音在哪儿，旁边直接生成新语音（做完自动落到播放头），工程能存档、下次打开自动接上，
-最后导出混好的音轨或带声音的视频。另外有语音合成（语速/音高可调，日语带读音预览和自定义词典）、
+**能做什么**：打开就是**台词库**——导入剧本、CSV 或 Yarn Spinner 的 strings 表，每句台词有固定 ID，
+导出的文件名就是 ID；剧本改了重新导入，只有改过的句子需要重做；每句可以多出几版挑一版。
+同一个角色可以说**几种语言还是同一个人**（先念一段约 10 秒的身份音频，其他语言都克隆它）；
+每句可以设**情绪、强度、语速**，台词里写 `[0.5s]` 就停半秒；导出时可以带**字幕和时间表**
+（每句的 .srt、.vtt 和带逐字时间、2D 口型的 .json）；装了「对齐与校对」组件（约 2.5 GB），
+生成完还会自动**听写校对**，把漏字、念两遍、把语气说明念出来的版本标成「可能念错」。
+键盘就能操作：↑↓ 换句、空格试听、1–9 选定、Enter 改台词。命令行 `sfbuild.py` 一条命令导出。
+另外有**试音**（挑声音试一句，语速/音高可调，日语带读音预览和自定义词典）、
 **角色**（把一个声线存成角色，之后同一个角色永远是同一个声音）、声音克隆、
-**台词库**（导入剧本、CSV 或 Yarn Spinner 的 strings 表，每句台词有固定 ID，导出的文件名就是 ID；
-剧本改了重新导入，只有改过的句子需要重做；可以每句多出几版挑一版，命令行 `sfbuild.py` 一条命令导出）、以及**导出到游戏引擎**——按 UE5 / Unity / Wwise / FMOD 的
+**对轨**（导入视频，把语音摆到轨上拖着对位，导出混好的音轨或带声音的视频），
+以及在「记录」里**导出片段到游戏引擎**——按 UE5 / Unity / Wwise / FMOD 的
 要求统一采样率、位深、声道，把所有片段的响度按 ITU-R BS.1770-4 对齐到同一个值，
 再按命名规则打包。
 
@@ -532,16 +553,20 @@ non-commercial models were left out, are in [THIRD_PARTY.md](THIRD_PARTY.md).
 ほかにタイミング確認用の Kokoro も入っていますが、人の声には聞こえません。
 だからこそ他のエンジンを用意しています。
 
-**できること**：主役は**タイムライン**です。動画を読み込み、音声をトラックに並べて
-ドラッグで合わせます。クリップに波形が描かれるので音がどこにあるか目で見えますし、
-その横で新しい音声をそのまま生成できます（生成すると再生ヘッドの位置に入ります）。
-プロジェクトは保存でき、次に開くとそのまま続けられます。最後にミックスした音声、
-または音声付きの動画として書き出せます。ほかに音声合成（速度・音高の調整、
-日本語は読みのプレビューとユーザー辞書つき）、**キャラクター**（声をキャラクターとして
-保存すると以後ずっと同じ声になります）、声のクローン、**セリフ帳**（台本・CSV・Yarn Spinner の strings 表を読み込み、セリフごとに固定の ID が付き、
-書き出すファイル名がその ID になります。台本を直して読み込み直すと、変わった行だけが再生成の対象になります。
-1 行ごとに複数テイクから選べ、コマンドラインの `sfbuild.py` でも書き出せます）、
-そして**ゲームエンジンへの書き出し**があります。書き出しでは UE5 / Unity / Wwise / FMOD
+**できること**：起動すると**セリフ帳**が開きます。台本・CSV・Yarn Spinner の strings 表を読み込むと
+セリフごとに固定の ID が付き、書き出すファイル名がその ID になります。台本を直して読み込み直すと、
+変わった行だけが再生成の対象になります。1 行ごとに複数テイクから選べます。
+同じキャラクターが**複数の言語を話しても同じ声**になります（約 10 秒の「身分音声」を一度読ませ、
+ほかの言語はそれをクローンします）。行ごとに**感情・強さ・話速**を指定でき、セリフに `[0.5s]`
+と書けば半秒の間が入ります。書き出しには**字幕とタイミング表**（行ごとの .srt・.vtt と、
+1 文字ごとの時間と 2D の口パクを入れた .json）を付けられます。「アラインと校正」部品（約 2.5 GB）
+を入れると、生成後に**聞き取り校正**も自動で行い、言い落とし・二度読み・演技指示の読み上げなどを
+「読み間違いの疑い」として印を付けます。↑↓ で行を移動、スペースで試聴、1–9 でテイク選択、
+Enter でセリフ編集と、キーボードだけで進められます。コマンドラインの `sfbuild.py` でも書き出せます。
+ほかに**試し録り**（声を選んで一言試す。速度・音高の調整、日本語は読みのプレビューとユーザー辞書つき）、
+**キャラクター**（声をキャラクターとして保存すると以後ずっと同じ声になります）、声のクローン、
+**タイムライン**（動画に合わせて音声を並べ、ミックスした音声や音声付き動画を書き出す）、
+そして「履歴」からの**ゲームエンジン向け書き出し**があります。書き出しでは UE5 / Unity / Wwise / FMOD
 それぞれの要求に合わせてサンプリング周波数・ビット深度・チャンネルを揃え、
 全クリップのラウドネスを ITU-R BS.1770-4 で同じ値に合わせたうえで、
 命名規則どおりにまとめます。
