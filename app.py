@@ -2027,8 +2027,10 @@ def save_script(lib: dict) -> None:
 #   日语 Irodori 0.86（认对 7/8）、Qwen3 0.83（8/8）；
 #   英语 Chatterbox 0.84（8/8，最低 0.79）、Qwen3 0.82（7/8，有一句只有 0.56）；
 #   中文 Qwen3 0.86（8/8，和别人差 0.17）、CosyVoice 0.87（8/8，但和别人只差 0.12，大家都更像）。
+# 再用两个角色的三语 6 句剧本（tests/pc_multilang_flow.py）比中文：
+#   Qwen3 和身份音频 0.77（最低 0.61，6 句认错 2 句）；CosyVoice 0.87（最低 0.74，6/6）。所以中文用 CosyVoice。
 XLANG_CANDIDATES = {"ja": ["ja-irodori", "ja-qwen"], "en": ["en-chatterbox", "en-qwen"],
-                    "zh": ["zh-qwen", "zh-cosyvoice"], "ko": ["ko-qwen"], "fr": ["fr-qwen"],
+                    "zh": ["zh-cosyvoice", "zh-qwen"], "ko": ["ko-qwen"], "fr": ["fr-qwen"],
                     "es": ["es-qwen"], "it": ["it-qwen"]}
 
 

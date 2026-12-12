@@ -398,6 +398,6 @@ def test_xlang_default_falls_back_to_an_installed_engine(env, monkeypatch):
     app, c, calls = env
     monkeypatch.setattr(app, "worker_status", lambda e: {"installed": e == "qwen"})
     assert app.xlang_default("en") == "en-qwen"            # Chatterbox 没装，退到 Qwen3
-    assert app.xlang_default("zh") == "zh-qwen"
-    monkeypatch.setattr(app, "worker_status", lambda e: {"installed": e in ("chatterbox", "qwen")})
-    assert app.xlang_default("en") == "en-chatterbox"
+    assert app.xlang_default("zh") == "zh-qwen"            # CosyVoice 没装，退到 Qwen3
+    monkeypatch.setattr(app, "worker_status", lambda e: {"installed": e in ("chatterbox", "qwen", "cosyvoice")})
+    assert app.xlang_default("en") == "en-chatterbox" and app.xlang_default("zh") == "zh-cosyvoice"

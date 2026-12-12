@@ -1725,8 +1725,10 @@ function slEditBox(ln, L) {
   spd.replaceChildren(...SL_SPEEDS.map((x) => el("option", { value: String(x), textContent: "×" + x })));
   spd.value = String(perf.speed || 1);
   const support = ((sl.lib.cast[ln.speaker] || {}).perf || {})[L];
+  const drifts = (sl.lib.cast[ln.speaker] || {}).drifts && L === sl.lib.languages[0];
   const hint = support === "no" ? "这个声音不收情绪，只会调语速和停顿。"
-    : support === "intensity" ? "这个声音只能调强度，不分情绪种类。" : "";
+    : support === "intensity" ? "这个声音只能调强度，不分情绪种类。"
+    : drifts ? "这个声音是 Qwen3 按文字描述设计的，加情绪会改变描述，可能听起来像另一个人。" : "";
   ok.onclick = () => slEdit({ id: ln.id, text: ta.value, direction: dir.value, lang: L,
     perf: { emotion: emo.value, intensity: +inten.value, speed: +spd.value } });
   no.onclick = () => { sl.editing = ""; slRenderLines(); };

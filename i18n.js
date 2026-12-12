@@ -509,7 +509,8 @@
     "强": "Strong",
     "停顿：在台词里写 [0.5s]": "Pause: write [0.5s] in the line",
     "这个声音不收情绪，只会调语速和停顿。": "This voice ignores emotion; only speed and pauses apply.",
-    "这个声音只能调强度，不分情绪种类。": "This voice only takes intensity, not the kind of emotion."
+    "这个声音只能调强度，不分情绪种类。": "This voice only takes intensity, not the kind of emotion.",
+    "这个声音是 Qwen3 按文字描述设计的，加情绪会改变描述，可能听起来像另一个人。": "This voice was designed by Qwen3 from a text description. Adding an emotion changes the description, so it may sound like a different person."
   };
 
   var JA = {
@@ -985,7 +986,8 @@
     "强": "強",
     "停顿：在台词里写 [0.5s]": "間：セリフに [0.5s] と書く",
     "这个声音不收情绪，只会调语速和停顿。": "この声は感情を受け付けません。話す速さと間だけが反映されます。",
-    "这个声音只能调强度，不分情绪种类。": "この声は強さだけを反映し、感情の種類は区別しません。"
+    "这个声音只能调强度，不分情绪种类。": "この声は強さだけを反映し、感情の種類は区別しません。",
+    "这个声音是 Qwen3 按文字描述设计的，加情绪会改变描述，可能听起来像另一个人。": "この声は Qwen3 が文章による説明から作ったものです。感情を加えると説明が変わるため、別人のように聞こえることがあります。"
   };
 
   /* 夹着数字的拼接串没法整串当键（「语音 · 7.4s」里的秒数每次都不一样），
