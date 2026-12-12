@@ -117,7 +117,7 @@ def main():
         for s in sources:
             if s["file"] is None:
                 c = next(c for c in call(base, "/api/clone") if c["id"] == s["clone"])
-                ref = os.path.join(ROOT, "refs", c["files"][0])
+                ref = os.path.join(ROOT, "refs", (c.get("files") or [c.get("file")])[0])   # 旧克隆只有 file
                 s["file"] = "src_%s.wav" % s["name"]
                 shutil.copyfile(ref, os.path.join(OUT, s["file"]))
     finally:
