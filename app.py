@@ -603,6 +603,7 @@ def worker_stop(name: str) -> None:
     直接生成失败。收养来的进程不是本进程的子进程，所以请它自己退出（带令牌的
     /shutdown），老版本留下、不认 /shutdown 的，再按 pid 文件收掉。"""
     proc = _procs.pop(name, None)                 # 主动关掉的不算"意外退出"
+    print(f"[engine] 停 {name}", flush=True)
     if proc is not None and proc.poll() is None:
         proc.terminate()
     port = WORKERS[name]["port"]
@@ -667,6 +668,14 @@ def _worker_start_locked(name: str) -> None:
         pass
 
 
+_serving = {"on": False}
+
+
+@app.on_event("startup")
+def _mark_serving():
+    _serving["on"] = True
+
+
 @atexit.register
 def _stop_workers():
     for name, proc in list(_procs.items()):
@@ -676,13 +685,28 @@ def _stop_workers():
             (OUT / f"{name}.pid").unlink(missing_ok=True)
         except OSError:
             pass
-    # 收养来的引擎（上一轮留下的）不是本进程的子进程，terminate 管不到，请它自己退出
+    # 收养来的引擎（上一轮留下的）不是本进程的子进程，terminate 管不到，请它自己退出。
+    # 只有真正跑起来服务过的进程才这么做：启动器检查环境时会 import app 再退出，
+    # 那一下不能把正在被别的声坊用着的引擎关掉。
+    if not _serving["on"]:
+        return
     for name in WORKERS:
         if name not in _procs and _port_open(WORKERS[name]["port"]):
             try:
                 http_json(worker_url(name) + "/shutdown", data={}, timeout=2)
             except Exception:
                 pass
+
+
+def _cmdline(pid: int) -> str:
+    """Windows：某个进程的完整命令行；查不到返回空串。"""
+    try:
+        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
+                            f"(Get-CimInstance Win32_Process -Filter 'ProcessId={int(pid)}').CommandLine"],
+                           capture_output=True, text=True, timeout=20, creationflags=NO_WINDOW)
+        return (r.stdout or "").strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
 
 
 def reap_stale_workers(names=None) -> list:
@@ -703,14 +727,13 @@ def reap_stale_workers(names=None) -> list:
             f.unlink(missing_ok=True)
             continue
         alive_python = False
-        if os.name == "nt":
-            try:
-                r = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH", "/FO", "CSV"],
-                                   capture_output=True, text=True, timeout=10,
-                                   creationflags=NO_WINDOW)
-                alive_python = "python" in (r.stdout or "").lower()
-            except (OSError, subprocess.SubprocessError):
-                alive_python = False
+        if pid == os.getpid():
+            pass                                   # 系统把旧 pid 分给了本程序：绝不能杀自己
+        elif os.name == "nt":
+            # 只认命令行里确实是 tts_worker.py 的进程。pid 会被系统回收再分配，
+            # 只看「是不是 python」会误杀别的 python——包括另一个声坊本身
+            # （v0.3 实测：后台声坊在切换引擎时无声无息地消失）。
+            alive_python = "tts_worker.py" in _cmdline(pid)
         else:
             try:
                 os.kill(pid, 0)
@@ -718,6 +741,7 @@ def reap_stale_workers(names=None) -> list:
             except OSError:
                 alive_python = False
         if alive_python:
+            print(f"[reap] 收掉残留的 {name} 引擎进程 pid {pid}", flush=True)
             try:
                 if os.name == "nt":
                     subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True,

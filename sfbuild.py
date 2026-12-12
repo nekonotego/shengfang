@@ -59,7 +59,7 @@ def find_app(port):
     for p in ([port] if port else PORTS):
         base = "http://127.0.0.1:%d" % p
         try:
-            if isinstance(request(base, "/api/scripts", timeout=2), list):
+            if isinstance(request(base, "/api/scripts", timeout=10), list):
                 return base
         except Exception:
             continue

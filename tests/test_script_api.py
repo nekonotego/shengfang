@@ -641,3 +641,32 @@ def test_library_listing_never_probes_engine_ports(env, monkeypatch):
     monkeypatch.setattr(app, "worker_status", boom)
     monkeypatch.setattr(app, "http_json", boom)
     assert c.get("/api/scripts").status_code == 200 and c.get("/api/script/s").status_code == 200
+
+
+def test_reaping_only_kills_real_engine_processes(env, monkeypatch):
+    """pid 会被系统回收：pid 文件里的旧号码可能已经是别的 python，甚至是声坊自己。"""
+    app, c, calls = env
+    killed = []
+    monkeypatch.setattr(app.os, "name", "nt")
+    monkeypatch.setattr(app.subprocess, "run", lambda *a, **k: killed.append(a[0]))
+    for pid, cmd in ((app.os.getpid(), "python -m uvicorn app:app"), (4242, "python other.py"),
+                     (4343, "python tts_worker.py --engine irodori")):
+        (app.OUT / "irodori.pid").write_text(str(pid), encoding="utf-8")
+        monkeypatch.setattr(app, "_cmdline", lambda p, cmd=cmd: cmd)
+        app.reap_stale_workers(["irodori"])
+    assert killed == [["taskkill", "/PID", "4343", "/F"]]
+
+
+def test_importing_app_without_serving_leaves_engines_alone(env, monkeypatch):
+    app, c, calls = env
+    posts = []
+    monkeypatch.setattr(app, "_port_open", lambda port: True)
+    monkeypatch.setattr(app, "http_json", lambda url, **k: posts.append(url))
+    monkeypatch.setattr(app, "_procs", {})
+    app._serving["on"] = False
+    app._stop_workers()
+    assert posts == []                         # 启动器 import app 检查环境：不能关别人的引擎
+    app._serving["on"] = True
+    app._stop_workers()
+    assert posts and all(u.endswith("/shutdown") for u in posts)
+    app._serving["on"] = False
