@@ -228,6 +228,18 @@ def apply_pitch(audio, sr, semitones, n_fft=2048, hop=512):
     return y.astype(np.float32)
 
 
+def apply_speed(audio, speed):
+    """语速（v0.3）：Irodori 自己按时长缩放，其他引擎生成后变速，音高不变。"""
+    try:
+        speed = float(speed or 1.0)
+    except (TypeError, ValueError):
+        return audio
+    if args.engine == "irodori" or abs(speed - 1.0) < 0.005:
+        return audio
+    import audio_post                                     # 和本文件同目录，只依赖 numpy
+    return audio_post.time_stretch(audio, max(0.5, min(2.0, speed)))
+
+
 def save(audio, sr, tag):
     """audio: 一维 numpy float 数组"""
     import soundfile as sf
@@ -565,7 +577,10 @@ class CosyVoice:
             ref_lang = ref_lang or self.DEFAULT_REF_LANG
         instruct = (req.get("instruct") or "").strip()
         if instruct and "<|endofprompt|>" not in instruct:
-            # 指示语的 eop 放在末尾，官方 example.py 就是这么写的
+            # 官方 example.py 的写法是「You are a helpful assistant. 请用…说一句话。<|endofprompt|>」。
+            # 缺了开头那句，CosyVoice3 会把指示语念出来或跑飞（实测「小声」生成了 10 秒的碎片）。
+            if not instruct.lower().startswith("you are a helpful assistant"):
+                instruct = "You are a helpful assistant. " + instruct
             instruct += "<|endofprompt|>"
         tag = self.LANG_TAG.get((req.get("lang") or "zh").split("-")[0], "<|zh|>")
         pieces = []
@@ -781,6 +796,7 @@ class Handler(BaseHTTPRequestHandler):
             with LOCK:
                 audio, sr = ENGINE.synth(req)
                 audio = apply_pitch(audio, sr, req.get("pitch"))
+                audio = apply_speed(audio, req.get("speed"))
             name, seconds = save(audio, sr, args.engine)
             took = round(time.time() - t0, 1)
             STATE["last_took"] = took

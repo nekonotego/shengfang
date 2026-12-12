@@ -302,3 +302,46 @@ def resample(x: np.ndarray, fs_in: int, fs_out: int) -> np.ndarray:
     out_spec = np.zeros((m // 2 + 1,) + spec.shape[1:], dtype=spec.dtype)
     out_spec[:keep] = spec[:keep]
     return np.fft.irfft(out_spec, n=m, axis=0) * (m / n)
+
+
+# ---------------------------------------------------------------- 变速（音高不变）
+
+def time_stretch(x: np.ndarray, rate: float, n_fft: int = 2048, hop: int = 512) -> np.ndarray:
+    """按 rate 倍速播放，音高不变（相位声码器）。rate>1 变快变短。
+
+    给原生不支持语速的引擎（Qwen3、Chatterbox、CosyVoice）用；0.8–1.25 倍之内听感正常。
+    """
+    x = np.asarray(x, dtype=np.float64)
+    if abs(rate - 1.0) < 0.005 or len(x) < n_fft * 2:
+        return x.astype(np.float32)
+    win = np.hanning(n_fft)
+    pad = n_fft // 2
+    xp = np.pad(x, pad, mode="reflect")
+    n = 1 + (len(xp) - n_fft) // hop
+    frames = np.lib.stride_tricks.as_strided(xp, shape=(n_fft, n), strides=(xp.strides[0], hop * xp.strides[0]))
+    S = np.fft.rfft(frames * win[:, None], axis=0)
+    steps = np.arange(0, S.shape[1] - 1, rate)
+    adv = hop * 2 * np.pi * np.arange(S.shape[0]) / n_fft
+    phase = np.angle(S[:, 0])
+    out = np.zeros((S.shape[0], len(steps)), dtype=complex)
+    for i, step in enumerate(steps):
+        k = int(step)
+        frac = step - k
+        mag = (1 - frac) * np.abs(S[:, k]) + frac * np.abs(S[:, k + 1])
+        out[:, i] = mag * np.exp(1j * phase)
+        d = np.angle(S[:, k + 1]) - np.angle(S[:, k]) - adv
+        d -= 2 * np.pi * np.round(d / (2 * np.pi))
+        phase = phase + adv + d
+    length = int(round(len(x) / rate))
+    fr = np.fft.irfft(out, n=n_fft, axis=0) * win[:, None]
+    y = np.zeros(n_fft + hop * (out.shape[1] - 1))
+    wsum = np.zeros_like(y)
+    for i in range(out.shape[1]):
+        y[i * hop:i * hop + n_fft] += fr[:, i]
+        wsum[i * hop:i * hop + n_fft] += win ** 2
+    wsum[wsum < 1e-8] = 1e-8
+    y = (y / wsum)[pad:pad + length]
+    peak, before = float(np.abs(y).max() or 0), float(np.abs(x).max() or 0)
+    if peak > before > 0:
+        y = y * (before / peak)
+    return y.astype(np.float32)

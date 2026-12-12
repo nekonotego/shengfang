@@ -3,6 +3,7 @@
 在临时目录里复制一份程序跑，不碰真实的 outputs、scripts、characters.json。
 """
 import importlib
+import json
 import io
 import os
 import shutil
@@ -127,7 +128,7 @@ def test_full_flow_import_generate_edit_regen_export(env):
     data, sr = sf.read(io.BytesIO(z.read("ja/ken_001.wav")))
     assert sr == 48000 and data.ndim == 1
     manifest = z.read("manifest.csv").decode("utf-8-sig").splitlines()
-    assert manifest[0] == "id,speaker,text,file,seconds,engine,seed"
+    assert manifest[0] == "id,speaker,text,file,seconds,engine,seed,lang"
 
 
 def test_yarn_import_and_line_prefix_stripped_on_export(env):
@@ -260,3 +261,143 @@ def test_script_fix_voice_on_a_character_changes_the_character(env, monkeypatch)
     ch = next(x for x in c.get("/api/characters").json() if x["id"] == a)
     assert ch["voice"].startswith("ref:") and ch["voice_before_fix"] == "design:f_calm30"
     assert r.json()["script"]["cast"]["Anna"]["drifts"] is False
+
+
+# ---------------- v0.3：多语言 ----------------
+
+LOC = ("id,speaker,text_ja,text_en,direction\n"
+       "anna_001,アンナ,おはよう、今日は早いね。,\"Morning, you're up early.\",\n"
+       "anna_002,アンナ,行こう。,,\n")
+
+
+def test_multilang_library_identity_generate_and_export(env, monkeypatch):
+    app, c, calls = env
+    _fake_long(app, monkeypatch, calls)
+    r = c.post("/api/script/loc/import", headers={**H, "X-Filename": "loc.csv", "X-Lang": "ja-irodori"},
+               content=LOC.encode())
+    assert r.status_code == 200, r.text
+    lib = r.json()["script"]
+    assert lib["languages"] == ["ja", "en"]
+    assert lib["counts_by_lang"]["en"]["notext"] == 1 and lib["counts_by_lang"]["ja"]["todo"] == 2
+    c.post("/api/script", headers=H, json={"file": "loc", "cast": {"アンナ": {"voice": "cap:f_calm30",
+                                                                            "lang": "ja-irodori"}}})
+    # 没有身份音频：原文以外的语言不能生成
+    r = c.post("/api/script/loc/generate", headers=H, json={})
+    assert r.status_code == 400 and "身份音频" in r.json()["detail"]
+    assert c.post("/api/script/loc/generate", headers=H, json={"langs": ["ja"]}).status_code == 200
+    wait_job(c, "loc")
+    # 身份音频：用原文的设置念身份句，存成克隆
+    r = c.post("/api/script/loc/identity", headers=H, json={"speaker": "アンナ"})
+    assert r.status_code == 200, r.text
+    ident = r.json()["identity"]
+    assert app.find_clone("ref:" + ident)["engine"] == "irodori"
+    assert calls[-1].lang == "ja-irodori" and calls[-1].voice == "cap:f_calm30"
+    lib = r.json()["script"]
+    assert lib["cast"]["アンナ"]["identity"] == ident and lib["cast"]["アンナ"]["engines"]["en"] == "en-chatterbox"
+    n = len(calls)
+    assert c.post("/api/script/loc/generate", headers=H, json={}).status_code == 200
+    wait_job(c, "loc")
+    assert len(calls) == n + 1                        # 只有 anna_001 有英文
+    assert calls[-1].lang == "en-chatterbox" and calls[-1].voice == "ref:" + ident
+    lib = c.get("/api/script/loc").json()
+    assert lib["counts_by_lang"]["en"]["picked"] == 1 and lib["counts_by_lang"]["ja"]["picked"] == 2
+    # 只改英文：只有英文那句需重做
+    r = c.post("/api/script/loc/line", headers=H, json={"id": "anna_001", "lang": "en", "text": "Good morning."})
+    st = {L: v["status"] for L, v in r.json()["lines"][0]["langs"].items()}
+    assert st == {"ja": "picked", "en": "stale"}
+    # 导出：ja/ 和 en/ 两个文件夹，没译文的写进说明
+    r = c.post("/api/script/loc/export", headers=H, json={"preset": "ue5"})
+    z = zipfile.ZipFile(io.BytesIO(r.content))
+    names = set(z.namelist())
+    assert {"ja/anna_001.wav", "ja/anna_002.wav"} <= names and "en/anna_001.wav" not in names
+    note = z.read("导出说明.txt").decode("utf-8")
+    assert "anna_001（en）：需重做" in note and "anna_002（en）：没有译文" in note
+    r = c.post("/api/script/loc/export", headers=H, json={"preset": "ue5", "langs": ["ja"]})
+    assert all(n.startswith("ja/") or "/" not in n for n in zipfile.ZipFile(io.BytesIO(r.content)).namelist())
+
+
+def test_v02_library_file_still_loads_and_exports(env, monkeypatch):
+    app, c, calls = env
+    app.SCRIPTS.mkdir(exist_ok=True)
+    sr = 24000
+    sf.write(str(app.OUT / "old.wav"), np.zeros(sr, dtype="float32") + 0.01, sr)
+    lib = {"version": 1, "name": "old", "lang": "ja-irodori", "takes": 1,
+           "cast": {"アンナ": {"code": "c1", "character": "", "voice": "cap:f_calm30", "lang": "ja-irodori",
+                              "seed": 5}},
+           "source": None,
+           "lines": [{"id": "c1_001", "speaker": "アンナ", "text": "おはよう。", "direction": "", "group": "",
+                      "lang": "", "takes": [], "pick": None, "keep": False, "removed": False}]}
+    ln = lib["lines"][0]
+    s = app.speaker_settings({**lib, "languages": ["ja"]}, "アンナ")
+    ln["takes"] = [{"file": "old.wav", "seed": 5, "text_fp": app.slib.text_fp(ln, "ja-irodori"),
+                    "voice_fp": app.voice_fp(s)}]
+    ln["pick"] = 0
+    (app.SCRIPTS / "old.json").write_text(json.dumps(lib, ensure_ascii=False), encoding="utf-8")
+    got = c.get("/api/script/old").json()
+    assert got["lines"][0]["status"] == "picked" and got["languages"] == ["ja"]
+    r = c.post("/api/script/old/export", headers=H, json={"preset": "ue5"})
+    assert r.status_code == 200 and "ja/c1_001.wav" in zipfile.ZipFile(io.BytesIO(r.content)).namelist()
+
+
+# ---------------- v0.3：表演控制 ----------------
+
+def test_perf_edit_makes_line_stale_and_reaches_the_engine(env, monkeypatch):
+    app, c, calls = env
+    _fake_long(app, monkeypatch, calls, seconds=1.0)
+    c.post("/api/script/p/import", headers={**H, "X-Lang": "ja-irodori"}, content="Anna: やった。\nKen: うん。".encode())
+    c.post("/api/script", headers=H, json={"file": "p", "cast": {
+        "Anna": {"voice": "cap:f_calm30", "lang": "ja-irodori"},
+        "Ken": {"voice": "default", "lang": "en-chatterbox"}}})
+    c.post("/api/script/p/generate", headers=H, json={})
+    wait_job(c, "p")
+    r = c.post("/api/script/p/line", headers=H, json={"id": "anna_001", "perf": {"emotion": "happy", "intensity": 3, "speed": 1.2}})
+    assert r.json()["lines"][0]["status"] == "stale" and r.json()["lines"][1]["status"] == "picked"
+    c.post("/api/script/p/line", headers=H, json={"id": "ken_001", "perf": {"emotion": "angry", "intensity": 3}})
+    n = len(calls)
+    c.post("/api/script/p/generate", headers=H, json={})
+    wait_job(c, "p")
+    anna, ken = calls[n:]
+    assert "とても嬉しそうに話す。" in anna.instruct and anna.speed == 1.2 and anna.cfg_caption == 4.5
+    assert ken.exaggeration == 1.2 and ken.instruct == ""
+    lib = c.get("/api/script/p").json()
+    assert lib["cast"]["Anna"]["perf"]["ja"] == "yes" and lib["cast"]["Ken"]["perf"]["ja"] == "intensity"
+    # 清掉表演：指纹回到原样，上一版（没有表演时生成的）不算需重做，但现在的版本是带表演生成的
+    r = c.post("/api/script/p/line", headers=H, json={"id": "anna_001", "perf": {}})
+    assert r.json()["lines"][0]["status"] == "stale"
+
+
+def test_qwen_clone_gets_no_emotion_text(env):
+    app, c, calls = env
+    s = {"lang": "ja-qwen", "voice": "ref:abc", "speed": 1.0, "cfg_caption": 3.0}
+    assert app.perf_support(s) == "no"
+    assert app.apply_perf(s, {"emotion": "sad", "intensity": 2})["instruct_extra"] == ""
+    s2 = {"lang": "zh-cosyvoice", "voice": "default", "speed": 1.0}
+    assert app.apply_perf(s2, {"emotion": "shout", "intensity": 3})["instruct_extra"] == "请非常大声地说一句话。"
+    s3 = {"lang": "en-qwen", "voice": "design:f_calm30", "speed": 1.0}
+    assert app.apply_perf(s3, {"emotion": "tired", "intensity": 1})["instruct_extra"] == "Speak in a slightly tired tone."
+
+
+def test_pauses_generate_segments_and_join_with_silence(env, monkeypatch):
+    app, c, calls = env
+    _fake_long(app, monkeypatch, calls, seconds=1.0)
+    c.post("/api/script/z/import", headers={**H, "X-Lang": "ja-irodori"}, content="Anna: 待って。[0.5s]行かないで。".encode())
+    c.post("/api/script", headers=H, json={"file": "z", "cast": {"Anna": {"voice": "cap:f_calm30", "lang": "ja-irodori"}}})
+    c.post("/api/script/z/generate", headers=H, json={})
+    wait_job(c, "z")
+    assert [x.text for x in calls] == ["待って。", "行かないで。"]
+    assert calls[0].seed == calls[1].seed                           # 同一个人
+    lib = c.get("/api/script/z").json()
+    take = lib["lines"][0]["takes"][0]
+    assert abs(take["duration"] - 2.5) < 0.05
+    info = sf.info(str(app.OUT / take["file"]))
+    assert abs(info.duration - 2.5) < 0.05
+    assert not (app.OUT / ("long-1-%d.wav" % calls[0].seed)).exists()  # 分段的中间文件删掉了
+
+
+def test_xlang_default_falls_back_to_an_installed_engine(env, monkeypatch):
+    app, c, calls = env
+    monkeypatch.setattr(app, "worker_status", lambda e: {"installed": e == "qwen"})
+    assert app.xlang_default("en") == "en-qwen"            # Chatterbox 没装，退到 Qwen3
+    assert app.xlang_default("zh") == "zh-qwen"            # CosyVoice 没装，退到 Qwen3
+    monkeypatch.setattr(app, "worker_status", lambda e: {"installed": e in ("chatterbox", "qwen", "cosyvoice")})
+    assert app.xlang_default("en") == "en-chatterbox" and app.xlang_default("zh") == "zh-cosyvoice"
