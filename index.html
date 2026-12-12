@@ -428,6 +428,7 @@ h1{font-size:22px;font-weight:600;letter-spacing:.5px}
       </select>
       <span style="flex:1"></span>
       <select id="slExportLang" aria-label="导出哪种语言"></select>
+      <label style="margin:0" title="每句再出同名的 .srt、.vtt 字幕和 .json 时间表（逐字时间、2D 口型）。逐字时间要装「引擎」页的「对齐与校对」；没装就是整句字幕。"><input type="checkbox" id="slSubs"> 字幕和时间表</label>
       <label for="slPreset" style="margin:0">导出给</label>
       <select id="slPreset"></select>
       <button type="button" id="slExport">导出音频</button>
@@ -1951,11 +1952,12 @@ async function slImport() {
 }
 
 async function slExport() {
-  $("slMsg").textContent = "正在导出…";
+  $("slMsg").textContent = $("slSubs").checked ? "正在导出…（第一次算逐字时间要加载对齐组件，会慢一些）" : "正在导出…";
   try {
     const r = await fetch("/api/script/" + encodeURIComponent(sl.file) + "/export", { method: "POST",
       headers: { ...SF_HEADERS, "Content-Type": "application/json" },
-      body: JSON.stringify({ preset: $("slPreset").value, langs: $("slExportLang").value ? [$("slExportLang").value] : [] }) });
+      body: JSON.stringify({ preset: $("slPreset").value, langs: $("slExportLang").value ? [$("slExportLang").value] : [],
+        subtitles: $("slSubs").checked }) });
     if (!r.ok) { const d = await r.json(); throw new Error(d.detail || "导出失败"); }
     const rep = JSON.parse(decodeURIComponent(r.headers.get("X-Export-Report") || "%7B%7D"));
     const blob = await r.blob();

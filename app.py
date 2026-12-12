@@ -86,9 +86,14 @@ WORKERS = {
         "title": "Irodori-TTS", "python": venv_python(IRODORI / ".venv"), "port": 7863, "setup": "setup_irodori",
         "cmd": [str(ROOT / "tts_worker.py"), "--engine", "irodori", "--repo", str(IRODORI)], "files": [],
     },
+    # 不是语音引擎：给台词库导出字幕时间、听写校对（v0.3）
+    "align": {
+        "title": "对齐与校对", "python": venv_python(ROOT / ".venv-align"), "port": 7866, "setup": "setup_align",
+        "cmd": [str(ROOT / "tts_worker.py"), "--engine", "align"], "files": [],
+    },
 }
 
-for _n in MOCK & {"qwen", "irodori", "chatterbox", "cosyvoice"}:
+for _n in MOCK & {"qwen", "irodori", "chatterbox", "cosyvoice", "align"}:
     WORKERS[_n]["python"] = Path(sys.executable)
     WORKERS[_n]["cmd"].append("--mock")
 _procs = {}
@@ -1137,6 +1142,9 @@ SETUP_NOTES = {
     "qwen": "Qwen3-TTS（阿里，Apache 2.0）。负责韩语、法语、西班牙语、意大利语，"
             "中日英也能兜底。有预设音色，也能用文字描述声音。每个模型约 4.2 GB。",
     "irodori": "Irodori-TTS，日语主力，能做笑声叹气这类表情。下载量较大。",
+    "align": "对齐与校对（阿里 Qwen3-ForcedAligner 和 Qwen3-ASR，Apache 2.0）。不是语音引擎："
+             "台词库导出时给每个字算出起止时间，做字幕文件、逐字时间表和 2D 口型；"
+             "也用来听写生成的台词，找出念错的版本。不装也能导出整句字幕。约 2.5 GB。",
 }
 _installs: dict = {}
 
@@ -1817,11 +1825,14 @@ class ExportRequest(BaseModel):
     start: int = Field(1, ge=0, le=99999)
 
 
-def prepare_export(p, *, mono, trim, rate, lufs, peak, fade_in, fade_out, bits):
+def prepare_export(p, *, mono, trim, rate, lufs, peak, fade_in, fade_out, bits, info=None):
     """按引擎规格处理一个文件：混单声道、掐静音、重采样、响度、淡入淡出、位深。
-    「导出」页和台词库导出共用，保证两边出来的东西一模一样。"""
+    「导出」页和台词库导出共用，保证两边出来的东西一模一样。
+    info 给了就记下开头掐掉了多少秒（trim_start），字幕时间要跟着往前挪。"""
     audio, sr = sf.read(str(p), dtype="float64")
     notes = []
+    if info is not None:
+        info["trim_start"] = 0.0
 
     if mono and audio.ndim == 2:
         audio = audio.mean(axis=1)
@@ -1830,6 +1841,8 @@ def prepare_export(p, *, mono, trim, rate, lufs, peak, fade_in, fade_out, bits):
         audio, (a, b) = apx.trim_silence(audio, sr)
         if a or b:
             notes.append(f"掐静音 {a:.0f}/{b:.0f}ms")
+        if info is not None:
+            info["trim_start"] = a / 1000.0
     if rate and rate != sr:
         audio = apx.resample(audio, sr, rate)
         notes.append(f"{sr}→{rate} Hz")
@@ -1976,7 +1989,8 @@ def regenerate(req: RegenRequest):
 # 以台词为单位：每句有 ID、角色、各语言的文本、状态和历次版本。
 # 纯逻辑在 script_lib.py，这里是读写、生成和导出。
 
-import script_lib as slib  # noqa: E402
+import script_lib as slib
+import subs  # noqa: E402
 
 SCRIPTS = ROOT / "scripts"
 SCRIPT_DRAFT = "_draft"
@@ -2632,6 +2646,27 @@ def _generate_line(file: str, line_id: str, lang: str, more: int) -> None:
         save_script(lib)
 
 
+def _align_take(file: str, line_id: str, lang: str, take: dict, text: str):
+    """某个版本的逐字时间（相对原始音频）。算过就用记下的，没算过就请对齐组件算，并记到版本上。"""
+    cached = take.get("align") or {}
+    if cached.get("text") == text and cached.get("units") is not None:
+        return cached["units"]
+    if _job["running"]:
+        raise RuntimeError("台词库正在生成，等它跑完再导出字幕时间")
+    _wait_engine("align")
+    r = http_json(worker_url("align") + "/align", {"file": take["file"], "text": text, "lang": lang}, timeout=300)
+    units = r.get("units") or []
+    with _script_lock:
+        cur = load_script(file)
+        ln = next((x for x in cur["lines"] if x["id"] == line_id), None)
+        for t in (ln or {}).get("takes", {}).get(lang, []):
+            if t.get("file") == take["file"]:
+                t["align"] = {"text": text, "units": units}
+        if ln:
+            save_script(cur)
+    return units
+
+
 class ScriptExportRequest(BaseModel):
     preset: str = "ue5"
     lufs: float | None = -16.0
@@ -2642,6 +2677,7 @@ class ScriptExportRequest(BaseModel):
     strip_prefix: bool = True       # 'line:1a64a5' -> '1a64a5.wav'
     by_lang: bool = True            # ja/1a64a5.wav
     langs: list[str] = []           # 导出哪几种语言；不填 = 全部
+    subtitles: bool = False         # 每句再出 srt / vtt / 时间表 json（v0.3）
 
 
 @app.post("/api/script/{name}/export")
@@ -2655,6 +2691,8 @@ def export_script(name: str, req: ScriptExportRequest):
     lufs = req.lufs if req.preset != "raw" else None
     langs = [x for x in (slib.lang_code(c) for c in req.langs) if x in lib["languages"]] or lib["languages"]
     multi = len(langs) > 1
+    align_ok = req.subtitles and worker_status("align").get("installed")
+    align_fail = []
     buf = io.BytesIO()
     used, skipped, rows = {}, [], []
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
@@ -2679,25 +2717,51 @@ def export_script(name: str, req: ScriptExportRequest):
                 skipped.append(f"{ln['id']}：导出名 {arc} 和 {used[arc]} 撞了")
                 continue
             used[arc] = ln["id"]
+            pinfo = {}
             audio, sr, sub, _ = prepare_export(p, mono=mono, trim=req.trim, rate=rate, lufs=lufs, peak=req.peak,
-                                               fade_in=req.fade_in, fade_out=req.fade_out, bits=bits)
+                                               fade_in=req.fade_in, fade_out=req.fade_out, bits=bits, info=pinfo)
             tmp = io.BytesIO()
             sf.write(tmp, audio, sr, subtype=sub, format="WAV")
             z.writestr(arc, tmp.getvalue())
+            bounds = subs.speech_bounds(audio, sr)
+            if req.subtitles:
+                units = None
+                if align_ok:
+                    try:
+                        units = _align_take(lib["file"], ln["id"], L, take, per["text"])
+                    except Exception as e:           # 对齐失败不拖垮导出：这一句退回整句字幕
+                        align_fail.append(f"{tag}：{e}")
+                dur = len(audio) / sr
+                shifted = [{**u, "start": max(0.0, min(dur, u["start"] - pinfo.get("trim_start", 0.0))),
+                            "end": max(0.0, min(dur, u["end"] - pinfo.get("trim_start", 0.0)))}
+                           for u in units] if units else None
+                base = arc[:-4]
+                items = subs.cues(per["text"], shifted, bounds)
+                z.writestr(base + ".srt", subs.to_srt(items))
+                z.writestr(base + ".vtt", subs.to_vtt(items))
+                z.writestr(base + ".json", json.dumps(subs.timing_json(ln["id"], L, per["text"], dur, bounds, shifted),
+                                                      ensure_ascii=False, indent=1))
             ws = WORKERS.get(ENGINE_LANGS.get(settings.get("lang", ""), ("",))[0], {})
             rows.append([ln["id"], ln["speaker"], per["text"], arc, round(len(audio) / sr, 2),
-                         ws.get("title", settings.get("lang", "")), take.get("seed"), L])
+                         ws.get("title", settings.get("lang", "")), take.get("seed"), L, bounds[0], bounds[1]])
         if not used:
             raise HTTPException(400, "没有可导出的句子：先生成并选定版本。" + ("；".join(skipped[:5])))
         mbuf = io.StringIO()
         w = csv.writer(mbuf, lineterminator="\n")
-        w.writerow(["id", "speaker", "text", "file", "seconds", "engine", "seed", "lang"])
+        w.writerow(["id", "speaker", "text", "file", "seconds", "engine", "seed", "lang",
+                    "speech_start", "speech_end"])
         w.writerows(rows)
         z.writestr("manifest.csv", "﻿" + mbuf.getvalue())
         note = [f"声坊台词库导出：{lib.get('name')}（{pre['label']}）", "", pre["note"], "",
                 f"共 {len(used)} 句。文件名就是台词 ID。", ""]
         if skipped:
             note += ["没有导出的句子：", *("  " + s for s in skipped)]
+        if req.subtitles:
+            note += ["", "每句旁边有同名的 .srt、.vtt（字幕）和 .json（时间表：逐字时间和口型 A I U E O N）。"]
+            if not align_ok:
+                note += ["没装「对齐与校对」组件，字幕是整句一条，时间表里没有逐字时间和口型。"]
+            if align_fail:
+                note += ["这些句子没对齐上，退回整句字幕：", *("  " + s for s in align_fail)]
         z.writestr("导出说明.txt", "\n".join(note))
     fname = f"shengfang-{export_name(lib['file'], 'script')}-{req.preset}.zip"
     return Response(buf.getvalue(), media_type="application/zip",

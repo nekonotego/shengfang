@@ -128,7 +128,7 @@ def test_full_flow_import_generate_edit_regen_export(env):
     data, sr = sf.read(io.BytesIO(z.read("ja/ken_001.wav")))
     assert sr == 48000 and data.ndim == 1
     manifest = z.read("manifest.csv").decode("utf-8-sig").splitlines()
-    assert manifest[0] == "id,speaker,text,file,seconds,engine,seed,lang"
+    assert manifest[0] == "id,speaker,text,file,seconds,engine,seed,lang,speech_start,speech_end"
 
 
 def test_yarn_import_and_line_prefix_stripped_on_export(env):
@@ -401,3 +401,65 @@ def test_xlang_default_falls_back_to_an_installed_engine(env, monkeypatch):
     assert app.xlang_default("zh") == "zh-qwen"            # CosyVoice 没装，退到 Qwen3
     monkeypatch.setattr(app, "worker_status", lambda e: {"installed": e in ("chatterbox", "qwen", "cosyvoice")})
     assert app.xlang_default("en") == "en-chatterbox" and app.xlang_default("zh") == "zh-cosyvoice"
+
+
+# ---------------- v0.3：字幕和时间表 ----------------
+
+def _gen_one(app, c, monkeypatch, calls, text):
+    _fake_long(app, monkeypatch, calls, seconds=2.0)
+    c.post("/api/script/s/import", headers={**H, "X-Lang": "ja-irodori"}, content=("Anna: " + text).encode())
+    c.post("/api/script", headers=H, json={"file": "s", "cast": {"Anna": {"voice": "cap:f_calm30", "lang": "ja-irodori"}}})
+    c.post("/api/script/s/generate", headers=H, json={})
+    wait_job(c, "s")
+
+
+def test_subtitles_without_the_align_component_are_one_cue(env, monkeypatch):
+    app, c, calls = env
+    _gen_one(app, c, monkeypatch, calls, "おはよう。今日は早いね。")
+    r = c.post("/api/script/s/export", headers=H, json={"preset": "ue5", "subtitles": True})
+    z = zipfile.ZipFile(io.BytesIO(r.content))
+    srt = z.read("ja/anna_001.srt").decode("utf-8")
+    assert srt.startswith("1\n00:00:00,") and "2\n" not in srt and "おはよう。今日は早いね。" in srt
+    assert z.read("ja/anna_001.vtt").decode("utf-8").startswith("WEBVTT")
+    t = json.loads(z.read("ja/anna_001.json"))
+    assert "units" not in t and t["speech_end"] > t["speech_start"]
+    assert "没装「对齐与校对」组件" in z.read("导出说明.txt").decode("utf-8")
+    row = z.read("manifest.csv").decode("utf-8-sig").splitlines()[1].split(",")
+    assert float(row[-1]) > float(row[-2])
+
+
+def test_subtitles_with_alignment_split_cues_and_give_mouth_shapes(env, monkeypatch):
+    app, c, calls = env
+    _gen_one(app, c, monkeypatch, calls, "おはよう。今日は早いね。")
+    monkeypatch.setattr(app, "worker_status", lambda e: {"installed": True, "ready": True, "running": True})
+    seen = []
+
+    def fake_align(file, line_id, lang, take, text):
+        seen.append((line_id, lang))
+        chars = "おはよう今日は早いね"
+        units = [{"text": ch, "start": 0.1 + 0.18 * i, "end": 0.1 + 0.18 * i + 0.15} for i, ch in enumerate(chars)]
+        import subs
+        return subs.reading_vowels(units, text, lang)
+    monkeypatch.setattr(app, "_align_take", fake_align)
+    r = c.post("/api/script/s/export", headers=H, json={"preset": "ue5", "subtitles": True, "trim": False})
+    z = zipfile.ZipFile(io.BytesIO(r.content))
+    srt = z.read("ja/anna_001.srt").decode("utf-8")
+    assert "1\n00:00:00,100 --> " in srt and "\n2\n" in srt and "今日は早いね。" in srt
+    t = json.loads(z.read("ja/anna_001.json"))
+    assert len(t["units"]) == 10 and t["mouth"][0]["shape"] == "N" and {m["shape"] for m in t["mouth"]} >= {"O", "A", "E"}
+    assert seen == [("anna_001", "ja")]
+
+
+def test_align_take_caches_on_the_take(env, monkeypatch):
+    app, c, calls = env
+    _gen_one(app, c, monkeypatch, calls, "おはよう。")
+    lib = c.get("/api/script/s").json()
+    take = lib["lines"][0]["takes"][0]
+    posts = []
+    monkeypatch.setattr(app, "_wait_engine", lambda e: None)
+    monkeypatch.setattr(app, "http_json", lambda url, data=None, timeout=5, method=None:
+                        posts.append(url) or {"units": [{"text": "お", "start": 0.1, "end": 0.2}], "duration": 2.0})
+    u1 = app._align_take("s", "anna_001", "ja", take, "おはよう。")
+    take2 = c.get("/api/script/s").json()["lines"][0]["takes"][0]
+    u2 = app._align_take("s", "anna_001", "ja", take2, "おはよう。")
+    assert u1 == u2 and len(posts) == 1 and posts[0].endswith("/align")

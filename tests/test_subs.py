@@ -1,0 +1,61 @@
+import os
+import sys
+
+import numpy as np
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import subs  # noqa: E402
+
+
+def test_kana_and_pinyin_and_english_vowels():
+    assert subs.kana_vowels("キョーワハヤイネ") == ["O", "O", "A", "A", "A", "I", "E"]
+    assert subs.kana_vowels("がっこう") == ["A", "N", "O", "U"]
+    assert subs.pinyin_vowels("iang") == ["I", "A", "N"] and subs.pinyin_vowels("ao") == ["A", "O"]
+    assert subs.english_vowels("time") == ["I", "N"] and subs.english_vowels("book") == ["N", "U"]
+
+
+def test_speech_bounds_skip_leading_and_trailing_silence():
+    sr = 24000
+    x = np.zeros(sr * 2)
+    x[int(0.3 * sr):int(1.5 * sr)] = 0.3 * np.sin(np.arange(int(1.2 * sr)) * 0.1)
+    assert subs.speech_bounds(x, sr) == (0.3, 1.5)
+
+
+def test_cues_split_at_sentence_ends_but_not_short_commas():
+    zh = "早啊，你今天起得真早。"
+    units = [{"text": ch, "start": 0.2 * i, "end": 0.2 * i + 0.18} for i, ch in enumerate("早啊你今天起得真早")]
+    assert len(subs.cues(zh, units, (0, 2))) == 1
+    ja = "おはよう。今日は早いね。"
+    units = [{"text": ch, "start": 0.15 * i, "end": 0.15 * i + 0.13} for i, ch in enumerate("おはよう今日は早いね")]
+    c = subs.cues(ja, units, (0, 2))
+    assert [t for _, _, t in c] == ["おはよう。", "今日は早いね。"] and c[1][0] == 0.6
+    long = "今天天气真好，我打算先去车站旁边那家小面包店，买些刚出炉的面包，然后沿着河边慢慢走回家。"
+    units = [{"text": ch, "start": 0.2 * i, "end": 0.2 * i + 0.18} for i, ch in enumerate(subs._strip_punct(long))]
+    assert len(subs.cues(long, units, (0, 9))) == 4
+    assert subs.cues("Hi.", None, (0.1, 0.5)) == [(0.1, 0.5, "Hi.")]
+
+
+def test_srt_and_vtt_timestamps():
+    items = [(0.1, 1.25, "あ"), (3661.5, 3662.0, "い")]
+    assert subs.to_srt(items).startswith("1\n00:00:00,100 --> 00:00:01,250\nあ\n\n2\n01:01:01,500")
+    assert subs.to_vtt(items).startswith("WEBVTT\n\n00:00:00.100 --> 00:00:01.250\nあ")
+
+
+def test_japanese_readings_give_kanji_their_share_and_kana_their_own():
+    pytest.importorskip("pyopenjtalk")
+    text = "目覚ましより先に起きちゃってさ。"
+    units = [{"text": ch, "start": 0.1 * i, "end": 0.1 * i + 0.09} for i, ch in enumerate("目覚ましより先に起きちゃってさ")]
+    subs.reading_vowels(units, text, "ja")
+    got = {u["text"]: u["vowels"] for u in units}
+    assert got["目"] == ["E"] and got["覚"] == ["A"] and got["先"] == ["A", "I"] and got["っ"] == ["N"]
+
+
+def test_mouth_track_closes_in_gaps_and_merges_short_shapes():
+    units = [{"text": "a", "start": 0.2, "end": 0.4, "vowels": ["A"]},
+             {"text": "b", "start": 0.41, "end": 0.43, "vowels": ["I"]},
+             {"text": "c", "start": 0.8, "end": 1.0, "vowels": ["O"]}]
+    m = subs.mouth_track(units, 1.5)
+    assert [x["shape"] for x in m] == ["N", "A", "N", "O", "N"]
+    assert m[0]["start"] == 0 and m[-1]["end"] == 1.5
+    assert all(b["start"] == a["end"] for a, b in zip(m, m[1:]))

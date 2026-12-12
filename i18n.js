@@ -510,7 +510,13 @@
     "停顿：在台词里写 [0.5s]": "Pause: write [0.5s] in the line",
     "这个声音不收情绪，只会调语速和停顿。": "This voice ignores emotion; only speed and pauses apply.",
     "这个声音只能调强度，不分情绪种类。": "This voice only takes intensity, not the kind of emotion.",
-    "这个声音是 Qwen3 按文字描述设计的，加情绪会改变描述，可能听起来像另一个人。": "This voice was designed by Qwen3 from a text description. Adding an emotion changes the description, so it may sound like a different person."
+    "这个声音是 Qwen3 按文字描述设计的，加情绪会改变描述，可能听起来像另一个人。": "This voice was designed by Qwen3 from a text description. Adding an emotion changes the description, so it may sound like a different person.",
+    /* v0.3 字幕 */
+    "字幕和时间表": "Subtitles & timing",
+    "每句再出同名的 .srt、.vtt 字幕和 .json 时间表（逐字时间、2D 口型）。逐字时间要装「引擎」页的「对齐与校对」；没装就是整句字幕。": "Also writes .srt and .vtt subtitles and a .json timing sheet (per-character timing, 2D mouth shapes) next to each line. Per-character timing needs the “Align & check” component on the Engines page; without it you get one subtitle per line.",
+    "正在导出…（第一次算逐字时间要加载对齐组件，会慢一些）": "Exporting… (the first per-character timing loads the align component, so it takes a little longer)",
+    "对齐与校对": "Align & check",
+    "对齐与校对（阿里 Qwen3-ForcedAligner 和 Qwen3-ASR，Apache 2.0）。不是语音引擎：台词库导出时给每个字算出起止时间，做字幕文件、逐字时间表和 2D 口型；也用来听写生成的台词，找出念错的版本。不装也能导出整句字幕。约 2.5 GB。": "Align & check (Alibaba's Qwen3-ForcedAligner and Qwen3-ASR, Apache 2.0). Not a voice engine: when exporting a line library it works out when each character starts and ends, for subtitle files, per-character timing sheets and 2D mouth shapes; it also transcribes generated lines to find takes that misread the text. Without it you can still export one subtitle per line. About 2.5 GB."
   };
 
   var JA = {
@@ -987,7 +993,13 @@
     "停顿：在台词里写 [0.5s]": "間：セリフに [0.5s] と書く",
     "这个声音不收情绪，只会调语速和停顿。": "この声は感情を受け付けません。話す速さと間だけが反映されます。",
     "这个声音只能调强度，不分情绪种类。": "この声は強さだけを反映し、感情の種類は区別しません。",
-    "这个声音是 Qwen3 按文字描述设计的，加情绪会改变描述，可能听起来像另一个人。": "この声は Qwen3 が文章による説明から作ったものです。感情を加えると説明が変わるため、別人のように聞こえることがあります。"
+    "这个声音是 Qwen3 按文字描述设计的，加情绪会改变描述，可能听起来像另一个人。": "この声は Qwen3 が文章による説明から作ったものです。感情を加えると説明が変わるため、別人のように聞こえることがあります。",
+    /* v0.3 字幕 */
+    "字幕和时间表": "字幕とタイミング",
+    "每句再出同名的 .srt、.vtt 字幕和 .json 时间表（逐字时间、2D 口型）。逐字时间要装「引擎」页的「对齐与校对」；没装就是整句字幕。": "各セリフの横に同名の .srt・.vtt 字幕と .json タイミング表（1 文字ごとの時間、2D の口パク）も書き出します。1 文字ごとの時間には「エンジン」ページの「アラインと校正」が必要です。入っていなければ 1 行 1 字幕になります。",
+    "正在导出…（第一次算逐字时间要加载对齐组件，会慢一些）": "書き出し中…（最初の 1 文字ごとの時間計算ではアライン部品を読み込むので少し時間がかかります）",
+    "对齐与校对": "アラインと校正",
+    "对齐与校对（阿里 Qwen3-ForcedAligner 和 Qwen3-ASR，Apache 2.0）。不是语音引擎：台词库导出时给每个字算出起止时间，做字幕文件、逐字时间表和 2D 口型；也用来听写生成的台词，找出念错的版本。不装也能导出整句字幕。约 2.5 GB。": "アラインと校正（Alibaba の Qwen3-ForcedAligner と Qwen3-ASR、Apache 2.0）。音声エンジンではありません。セリフ帳の書き出し時に 1 文字ごとの開始・終了時刻を求め、字幕ファイル・タイミング表・2D の口パクを作ります。生成したセリフを書き起こして読み間違いのテイクを見つけるのにも使います。入れなくても 1 行 1 字幕は書き出せます。約 2.5 GB。"
   };
 
   /* 夹着数字的拼接串没法整串当键（「语音 · 7.4s」里的秒数每次都不一样），
