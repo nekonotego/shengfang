@@ -48,6 +48,8 @@ def wait(base):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int)
+    ap.add_argument("--en", help="英语用哪个引擎，如 en-qwen（默认按声坊的默认值）")
+    ap.add_argument("--zh", help="中文用哪个引擎，如 zh-cosyvoice")
     a = ap.parse_args()
     base = sfbuild.find_app(a.port)
     os.makedirs(OUT, exist_ok=True)
@@ -59,8 +61,10 @@ def main():
     d = call(base, "/api/script/%s/import" % LIB, CSV.encode("utf-8"),
              headers={"Content-Type": "application/octet-stream", "X-Filename": "loc.csv", "X-Lang": "ja-irodori"})
     say("导入：%s，语言 %s" % (d["报告"], d["script"]["languages"]))
-    call(base, "/api/script", {"file": LIB, "cast": {"アンナ": {"voice": "cap:f_calm30", "lang": "ja-irodori"},
-                                                    "ケン": {"voice": "cap:m_calm30", "lang": "ja-irodori"}}})
+    langs = {k: v for k, v in (("en", a.en), ("zh", a.zh)) if v}
+    call(base, "/api/script", {"file": LIB, "cast": {
+        "アンナ": {"voice": "cap:f_calm30", "lang": "ja-irodori", "langs": langs},
+        "ケン": {"voice": "cap:m_calm30", "lang": "ja-irodori", "langs": langs}}})
     t0 = time.time()
     call(base, "/api/script/%s/generate" % LIB, {"langs": ["ja"]})
     j = wait(base)
