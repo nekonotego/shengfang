@@ -1213,11 +1213,13 @@ SETUP_NOTES = {
     "chatterbox": "Chatterbox，英语主力（Resemble AI，MIT）。官方盲测里胜过 ElevenLabs，"
                   "5–10 秒录音就能克隆。输出带听不见的 PerTh 水印，用来标明这是 AI 生成的。",
     "qwen": "Qwen3-TTS（阿里，Apache 2.0）。负责韩语、法语、西班牙语、意大利语，"
-            "中日英也能兜底。有预设音色，也能用文字描述声音。每个模型约 4.2 GB。",
-    "irodori": "Irodori-TTS，日语主力，能做笑声叹气这类表情。下载量较大。",
+            "中日英也能兜底。有预设音色，也能用文字描述声音。每个模型约 4.5 GB。",
+    "irodori": "Irodori-TTS，日语主力（Aratako，MIT），能做笑声叹气这类表情。下载量较大。"
+               "MIT 之外作者另有伦理限制：不许未经本人同意冒充别人的声音。",
     "align": "对齐与校对（阿里 Qwen3-ForcedAligner 和 Qwen3-ASR，Apache 2.0）。不是语音引擎："
              "台词库导出时给每个字算出起止时间，做字幕文件、逐字时间表和 2D 口型；"
-             "也用来听写生成的台词，找出念错的版本。不装也能导出整句字幕。约 2.5 GB。",
+             "也用来听写生成的台词，找出念错的版本。不装也能导出整句字幕。约 2.5 GB。\n"
+             "显存里一次只放一个引擎：加载它会把正在用的语音引擎先换下来。",
 }
 _installs: dict = {}
 
@@ -1288,6 +1290,17 @@ def engine_start(name: str):
     if not st["installed"]:
         raise HTTPException(400, st["error"])
     worker_start(name)
+    return worker_status(name)
+
+
+@app.post("/api/engine/{name}/stop")
+def engine_stop(name: str):
+    """引擎页的「释放显存」：显存紧的时候手动把不用的引擎关掉。"""
+    if name not in WORKERS:
+        raise HTTPException(404, "没有这个引擎")
+    if _job["running"]:
+        raise HTTPException(409, "台词库正在生成，等它跑完再释放显存")
+    worker_stop(name)
     return worker_status(name)
 
 

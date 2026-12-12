@@ -315,8 +315,6 @@
     "男声 · 预置混合": "Male · preset blend",
     "CosyVoice 3，中文主力（阿里通义，Apache 2.0）。官方公布的中文字错率 0.81%，带 18 种方言，语气指示里可以写「用四川话」「语速稍快」这类要求。\n它和其他引擎的区别：没有内置音色，声音完全由一段参考音频决定。本程序已经接好仓库自带的一段中文女声，所以装完就能直接生成；要做自己的角色，在「试音」页的「克隆音色」里上传 5–10 秒干净录音，存成角色之后同一个角色每次都是同一个声音。": "CosyVoice 3, the Chinese engine (Alibaba Tongyi, Apache 2.0). Officially reported 0.81% character error rate, 18 dialects, and the instruction box takes requests like “speak Sichuanese” or “a little faster”.\nWhat sets it apart: it has no built-in voices — the voice comes entirely from a reference recording. Shengfang already wires up the Chinese female sample that ships with the model, so it works as soon as it installs. For your own character, upload 5–10 seconds of clean audio under “Clone a voice” in Voice lab and save it as a character; from then on that character always sounds the same.",
     "Chatterbox，英语主力（Resemble AI，MIT）。官方盲测里胜过 ElevenLabs，5–10 秒录音就能克隆。输出带听不见的 PerTh 水印，用来标明这是 AI 生成的。": "Chatterbox, the English engine (Resemble AI, MIT). Beat ElevenLabs in Resemble AI's own blind tests and clones from 5–10 seconds of audio. Its output carries an inaudible PerTh watermark marking it as AI-generated.",
-    "Qwen3-TTS（阿里，Apache 2.0）。负责韩语、法语、西班牙语、意大利语，中日英也能兜底。有预设音色，也能用文字描述声音。每个模型约 4.2 GB。": "Qwen3-TTS (Alibaba, Apache 2.0). Covers Korean, French, Spanish and Italian, and can stand in for Chinese, Japanese and English. It has preset voices and can also build one from a written description. About 4.2 GB per model.",
-    "Irodori-TTS，日语主力，能做笑声叹气这类表情。下载量较大。": "Irodori-TTS, the Japanese engine. It can laugh and sigh. A fairly large download.",
     "48 kHz / 16-bit PCM / 单声道。要做 3D 衰减就必须单声道，立体声素材 UE 不会空间化。": "48 kHz / 16-bit PCM / mono. Mono is required for 3D attenuation — UE will not spatialise a stereo asset.",
     "48 kHz / 16-bit PCM / 单声道。": "48 kHz / 16-bit PCM / mono.",
     "48 kHz / 24-bit，声道保持原样。压缩交给 Wwise 自己做，所以源文件给足精度。": "48 kHz / 24-bit, channels unchanged. Wwise does its own compression, so the source keeps full precision.",
@@ -331,7 +329,7 @@
     "我克隆的音色": "Cloned by me",
     "自己描述声音": "Describe the voice",
     "只用下面的描述": "Uses only the description below",
-    "预置描述": "Preset description",
+    "预置描述": "Preset",
     "自带示例音色": "Bundled sample voice",
     "中文女声 · 装好就能用": "Chinese female · works out of the box",
     "默认音色": "Default voice",
@@ -448,6 +446,21 @@
     "导出失败": "Export failed",
     "草稿（空）": "Draft (empty)",
     "更新这个台词库": "Update this library",
+    "连不上声坊：程序可能已经关掉了。重新打开声坊，再刷新这个页面。": "Can't reach Shengfang: the app may have closed. Open Shengfang again, then reload this page.",
+    "选择文件…": "Choose file…",
+    "选择录音…": "Choose recordings…",
+    "没选文件": "No file chosen",
+    "剧本文件": "Script file",
+    "Qwen3-TTS（阿里，Apache 2.0）。负责韩语、法语、西班牙语、意大利语，中日英也能兜底。有预设音色，也能用文字描述声音。每个模型约 4.5 GB。": "Qwen3-TTS (Alibaba, Apache 2.0). Handles Korean, French, Spanish and Italian, and backs up Chinese, Japanese and English. Has preset voices and can design a voice from a text description. About 4.5 GB per model.",
+    "Irodori-TTS，日语主力（Aratako，MIT），能做笑声叹气这类表情。下载量较大。MIT 之外作者另有伦理限制：不许未经本人同意冒充别人的声音。": "Irodori-TTS, the Japanese engine (Aratako, MIT). Can laugh, sigh and do other expressions. Large download. Beyond MIT, the author adds an ethical restriction: don't impersonate someone's voice without their consent.",
+    "对齐与校对（阿里 Qwen3-ForcedAligner 和 Qwen3-ASR，Apache 2.0）。不是语音引擎：台词库导出时给每个字算出起止时间，做字幕文件、逐字时间表和 2D 口型；也用来听写生成的台词，找出念错的版本。不装也能导出整句字幕。约 2.5 GB。\n显存里一次只放一个引擎：加载它会把正在用的语音引擎先换下来。": "Align and check (Alibaba Qwen3-ForcedAligner and Qwen3-ASR, Apache 2.0). Not a voice engine: when a line library is exported it works out the start and end of every character for subtitle files, per-character timing tables and 2D mouth shapes, and it also listens to generated lines to find misread takes. Without it you still get whole-line subtitles. About 2.5 GB.\nOnly one engine fits in VRAM at a time: loading this one swaps out the voice engine in use.",
+    "释放显存": "Free VRAM",
+    "现在加载到显存：": "Load into VRAM now: ",
+    "释放显存：": "Free VRAM: ",
+    "在显存里": "In VRAM",
+    "找到 AivisSpeech 了：语言里多了「日本語 · AivisSpeech」。": "Found AivisSpeech: “日本語 · AivisSpeech” is now in the language list.",
+    "还是没找到 AivisSpeech：确认应用已经打开、模型加载完，再点一次。": "Still no AivisSpeech. Make sure the app is open and its model has loaded, then try again.",
+    "台词库正在生成，等它跑完再释放显存": "The library is generating; free VRAM after it finishes",
     "。有的是：": ". Available: ",
     "还没有素材。先去「试音」做几条，或者在「台词库」里生成并选定版本，都会出现在这里。": "No clips yet. Make some in Voice lab, or generate and pick takes in the line library; they'll show up here.",
     "还没有音频。先去「试音」生成一些，或者在「台词库」里生成并选定版本。": "No audio yet. Generate some in Voice lab, or generate and pick takes in the line library.",
@@ -590,7 +603,6 @@
     "字幕和时间表": "Subtitles & timing",
     "正在导出…（第一次算逐字时间要加载对齐组件，会慢一些）": "Exporting… (the first per-character timing loads the align component, so it takes a little longer)",
     "对齐与校对": "Align & check",
-    "对齐与校对（阿里 Qwen3-ForcedAligner 和 Qwen3-ASR，Apache 2.0）。不是语音引擎：台词库导出时给每个字算出起止时间，做字幕文件、逐字时间表和 2D 口型；也用来听写生成的台词，找出念错的版本。不装也能导出整句字幕。约 2.5 GB。": "Align & check (Alibaba's Qwen3-ForcedAligner and Qwen3-ASR, Apache 2.0). Not a voice engine: when exporting a line library it works out when each character starts and ends, for subtitle files, per-character timing sheets and 2D mouth shapes; it also transcribes generated lines to find takes that misread the text. Without it you can still export one subtitle per line. About 2.5 GB.",
     /* v0.3 听写校对 */
     "可能念错": "May be misread",
     "听写校对": "Listening check",
@@ -733,8 +745,8 @@
     "移除": "削除",
     "开始": "開始",
     "音量": "音量",
-    "对白": "台詞",
-    "对白串": "台詞の連結",
+    "对白": "セリフ",
+    "对白串": "セリフの連結",
     "混音": "ミックス",
     "复制失败": "コピーに失敗",
     "（已就绪）": "（準備完了）",
@@ -770,7 +782,7 @@
     "名字": "名前",
     "语速": "速さ",
     "感情强度": "感情の強さ",
-    "贴近录音": "録音への近さ",
+    "贴近录音": "参照音声に寄せる強さ",
     "表现力": "表現力",
     "音高": "音の高さ",
     "半音": "半音",
@@ -840,7 +852,7 @@
     "全选": "すべて選択",
     "清空": "選択を解除",
     "导出并打包": "書き出してまとめる",
-    "台词": "台詞",
+    "台词": "セリフ",
     "还没选": "未選択",
     "导出失败。": "書き出しに失敗しました。",
 
@@ -908,19 +920,19 @@
     "给这个声线起个名字（比如：梅、老师、旁白）": "この声に名前を付けてください（例：メイ、先生、ナレーション）",
     "角色、": "キャラクター、",
     "角色「": "キャラクター「",
-    "角色名：台词": "名前：台詞",
+    "角色名：台词": "名前：セリフ",
     "认不出来": "は認識できません",
     "语言。会变成：": "言語。こうなります：",
     "语速缓急（越大越口语）": "緩急（大きいほど口語的）",
-    "说一句话，或描述一个声音": "台詞を書く、または声を説明する",
-    "说一句话，比如：行くぞ、準備はいいか？": "台詞を入れてください。例：行くぞ、準備はいいか？",
+    "说一句话，或描述一个声音": "セリフを書く、または声を説明する",
+    "说一句话，比如：行くぞ、準備はいいか？": "セリフを入れてください。例：行くぞ、準備はいいか？",
     "读不到导出预设：": "書き出しのプリセットを読めません：",
     "还没加载，点生成时会先加载。": "まだ読み込んでいません。生成すると先に読み込まれます。",
     "还没有内容。生成的音频会保存在 outputs 文件夹，并显示在这里。": "まだ何もありません。生成した音声は outputs フォルダに保存され、ここに並びます。",
     "还没有角色。在下面「已生成」里挑一条你喜欢的声音，点「存成角色」。": "キャラクターがまだありません。下の「生成済み」から気に入った声を選び、「キャラクターとして保存」を押してください。",
     "还没有音频。先去「语音合成」或「台词库」生成一些。": "音声がまだありません。「音声合成」か「セリフ帳」で作ってください。",
     "这里显示的是参考读音；AivisSpeech 有自己的读法，但下面词典里的词同样会被替换。": "ここに出るのは参考の読みです。AivisSpeech には独自の読みがありますが、下の辞書に入れた語は同じように置き換わります。",
-    "选了": "選択 ",
+    "选了": "選択中 ",
     "（": "（",
     "（复制失败：": "（コピーに失敗：",
     "（正在复制到工程里，导出带声音的视频需要它）": "（プロジェクトにコピー中。音声付き動画の書き出しに必要です）",
@@ -975,8 +987,6 @@
     "男声 · 预置混合": "男性 · 既定ブレンド",
     "CosyVoice 3，中文主力（阿里通义，Apache 2.0）。官方公布的中文字错率 0.81%，带 18 种方言，语气指示里可以写「用四川话」「语速稍快」这类要求。\n它和其他引擎的区别：没有内置音色，声音完全由一段参考音频决定。本程序已经接好仓库自带的一段中文女声，所以装完就能直接生成；要做自己的角色，在「试音」页的「克隆音色」里上传 5–10 秒干净录音，存成角色之后同一个角色每次都是同一个声音。": "CosyVoice 3、中国語の主力エンジン（Alibaba Tongyi、Apache 2.0）。公式発表の文字誤り率 0.81%、方言 18 種。語気指示の欄には「四川方言で」「少し速く」といった指定も書けます。\n他のエンジンとの違いは、内蔵の音声を持たないことです。声は参照音声だけで決まります。本ソフトではモデルに付属する中国語女性の見本を割り当ててあるので、入れたらすぐ使えます。自分のキャラクターにしたい場合は、「試し録り」の「声のクローン」で 5〜10 秒のきれいな録音を読み込み、キャラクターとして保存してください。以後その声は毎回同じになります。",
     "Chatterbox，英语主力（Resemble AI，MIT）。官方盲测里胜过 ElevenLabs，5–10 秒录音就能克隆。输出带听不见的 PerTh 水印，用来标明这是 AI 生成的。": "Chatterbox、英語の主力エンジン（Resemble AI、MIT）。開発元のブラインド評価で ElevenLabs を上回り、5〜10 秒の録音で声を複製できます。出力には AI 生成であることを示す聞こえない PerTh ウォーターマークが入ります。",
-    "Qwen3-TTS（阿里，Apache 2.0）。负责韩语、法语、西班牙语、意大利语，中日英也能兜底。有预设音色，也能用文字描述声音。每个模型约 4.2 GB。": "Qwen3-TTS（Alibaba、Apache 2.0）。韓国語・フランス語・スペイン語・イタリア語を担当し、中国語・日本語・英語にも使えます。プリセット音声があり、文章で声を指定することもできます。モデル 1 つあたり約 4.2 GB。",
-    "Irodori-TTS，日语主力，能做笑声叹气这类表情。下载量较大。": "Irodori-TTS、日本語の主力エンジン。笑いやため息も出せます。ダウンロードはやや大きめです。",
     "48 kHz / 16-bit PCM / 单声道。要做 3D 衰减就必须单声道，立体声素材 UE 不会空间化。": "48 kHz / 16-bit PCM / モノラル。3D 減衰を使うにはモノラルが必要です。ステレオ素材は UE では空間化されません。",
     "48 kHz / 16-bit PCM / 单声道。": "48 kHz / 16-bit PCM / モノラル。",
     "48 kHz / 24-bit，声道保持原样。压缩交给 Wwise 自己做，所以源文件给足精度。": "48 kHz / 24-bit、チャンネルはそのまま。圧縮は Wwise 側で行うため、素材は精度を保ちます。",
@@ -991,7 +1001,7 @@
     "我克隆的音色": "クローン済み",
     "自己描述声音": "声を文章で指定",
     "只用下面的描述": "下の説明だけを使います",
-    "预置描述": "既定の説明",
+    "预置描述": "プリセット",
     "自带示例音色": "付属の見本音声",
     "中文女声 · 装好就能用": "中国語女性 · 入れてすぐ使えます",
     "默认音色": "既定の音声",
@@ -1108,6 +1118,21 @@
     "导出失败": "書き出しに失敗しました",
     "草稿（空）": "下書き（空）",
     "更新这个台词库": "このセリフ帳を更新",
+    "连不上声坊：程序可能已经关掉了。重新打开声坊，再刷新这个页面。": "声坊に接続できません。アプリが終了している可能性があります。声坊を開き直してから、このページを再読み込みしてください。",
+    "选择文件…": "ファイルを選ぶ…",
+    "选择录音…": "録音を選ぶ…",
+    "没选文件": "ファイル未選択",
+    "剧本文件": "台本ファイル",
+    "Qwen3-TTS（阿里，Apache 2.0）。负责韩语、法语、西班牙语、意大利语，中日英也能兜底。有预设音色，也能用文字描述声音。每个模型约 4.5 GB。": "Qwen3-TTS（Alibaba、Apache 2.0）。韓国語・フランス語・スペイン語・イタリア語を担当し、中国語・日本語・英語の予備にもなります。プリセットの声があり、文章で声を作ることもできます。モデル 1 つあたり約 4.5 GB。",
+    "Irodori-TTS，日语主力（Aratako，MIT），能做笑声叹气这类表情。下载量较大。MIT 之外作者另有伦理限制：不许未经本人同意冒充别人的声音。": "Irodori-TTS、日本語の主力（Aratako、MIT）。笑い声やため息などの表現ができます。ダウンロードは大きめです。MIT とは別に、作者は倫理上の制限を設けています：本人の同意なく他人の声をまねることは禁止です。",
+    "对齐与校对（阿里 Qwen3-ForcedAligner 和 Qwen3-ASR，Apache 2.0）。不是语音引擎：台词库导出时给每个字算出起止时间，做字幕文件、逐字时间表和 2D 口型；也用来听写生成的台词，找出念错的版本。不装也能导出整句字幕。约 2.5 GB。\n显存里一次只放一个引擎：加载它会把正在用的语音引擎先换下来。": "アラインと校正（Alibaba Qwen3-ForcedAligner と Qwen3-ASR、Apache 2.0）。音声エンジンではありません。セリフ帳を書き出すときに文字ごとの開始・終了時刻を求め、字幕ファイル、文字単位のタイミング表、2D の口の形を作ります。生成したセリフを聞き取って読み間違いのテイクを探すのにも使います。入れなくても 1 行まとめての字幕は書き出せます。約 2.5 GB。\nVRAM に載せられるエンジンは一度に 1 つです。これを読み込むと、使用中の音声エンジンはいったん外れます。",
+    "释放显存": "VRAM を解放",
+    "现在加载到显存：": "今すぐ VRAM に読み込む：",
+    "释放显存：": "VRAM を解放：",
+    "在显存里": "VRAM 上",
+    "找到 AivisSpeech 了：语言里多了「日本語 · AivisSpeech」。": "AivisSpeech が見つかりました。言語に「日本語 · AivisSpeech」が追加されました。",
+    "还是没找到 AivisSpeech：确认应用已经打开、模型加载完，再点一次。": "AivisSpeech がまだ見つかりません。アプリが起動してモデルの読み込みが終わっているか確認して、もう一度押してください。",
+    "台词库正在生成，等它跑完再释放显存": "セリフ帳を生成中です。終わってから VRAM を解放してください",
     "。有的是：": "。対応している言語：",
     "还没有素材。先去「试音」做几条，或者在「台词库」里生成并选定版本，都会出现在这里。": "素材がまだありません。「試し録り」で作るか、「セリフ帳」で生成してテイクを決定すると、ここに出てきます。",
     "还没有音频。先去「试音」生成一些，或者在「台词库」里生成并选定版本。": "音声がまだありません。「試し録り」で生成するか、「セリフ帳」で生成してテイクを決定してください。",
@@ -1250,7 +1275,6 @@
     "字幕和时间表": "字幕とタイミング",
     "正在导出…（第一次算逐字时间要加载对齐组件，会慢一些）": "書き出し中…（最初の 1 文字ごとの時間計算ではアライン部品を読み込むので少し時間がかかります）",
     "对齐与校对": "アラインと校正",
-    "对齐与校对（阿里 Qwen3-ForcedAligner 和 Qwen3-ASR，Apache 2.0）。不是语音引擎：台词库导出时给每个字算出起止时间，做字幕文件、逐字时间表和 2D 口型；也用来听写生成的台词，找出念错的版本。不装也能导出整句字幕。约 2.5 GB。": "アラインと校正（Alibaba の Qwen3-ForcedAligner と Qwen3-ASR、Apache 2.0）。音声エンジンではありません。セリフ帳の書き出し時に 1 文字ごとの開始・終了時刻を求め、字幕ファイル・タイミング表・2D の口パクを作ります。生成したセリフを書き起こして読み間違いのテイクを見つけるのにも使います。入れなくても 1 行 1 字幕は書き出せます。約 2.5 GB。",
     /* v0.3 听写校对 */
     "可能念错": "読み間違いの疑い",
     "听写校对": "聞き取り校正",
@@ -1345,7 +1369,7 @@
     "还没生成。": "まだ生成していません。",
     "还没有译文。": "訳文がまだありません。",
     "听写一致": "聞き取り一致",
-    "选定": "選択",
+    "选定": "決定",
     "再出 2 版": "さらに 2 テイク",
     "连上下句听": "前後とつなげて聞く",
     "连播各语言": "全言語を続けて再生",
@@ -1371,7 +1395,7 @@
     [/^插入表现标记：/,           { en: "Insert expression tag: ", ja: "表現タグを挿入：" }],
     [/ · 版本$/,                  { en: " · takes", ja: " · テイク" }],
     [/^语音 · /,        { en: "Speech · ",      ja: "音声 · " }],
-    [/^对白串 · /,      { en: "Dialogue · ",    ja: "台詞 · " }],
+    [/^对白串 · /,      { en: "Dialogue · ",    ja: "セリフ · " }],
     [/^混音 · /,        { en: "Mix · ",         ja: "ミックス · " }],
     [/后处理：/g,       { en: "Post-processed: ", ja: "後処理：" }],
     [/未命名/g,         { en: "Untitled",       ja: "名称未設定" }],
@@ -1449,6 +1473,12 @@
     [/^还没有生成好的版本，先生成再校对$/, { en: "No takes yet. Generate first, then check.", ja: "まだテイクがありません。先に生成してから校正してください。" }],
     [/ID ([^（；]+)（([a-z]{2})）：台词库里没有这句，译文没导入/g, { en: "ID $1 ($2): not in the library, translation not imported", ja: "ID $1（$2）：セリフ帳にない行なので訳文は読み込んでいません" }],
     /* 后端发来的报错（带变量的）。整句的在上面的词典里。 */
+    [/^(\d+) 个文件$/, { en: "$1 files", ja: "$1 ファイル" }],
+    [/^([^：；，。]+) 已就绪（运行在 ([^）]+?) 上/, { en: "$1 is ready (on $2", ja: "$1 準備完了（$2 で動作中" }],
+    [/，加载用了 (\d+) 秒/g, { en: ", loaded in $1 s", ja: "、読み込み $1 秒" }],
+    [/^加载用了 (\d+) 秒$/, { en: "Loaded in $1 s", ja: "読み込み $1 秒" }],
+    [/，CPU 上生成会很慢/g, { en: "; generating on the CPU is slow", ja: "。CPU での生成は遅くなります" }],
+    [/（实验性支持）/g, { en: " (experimental)", ja: "（実験的サポート）" }],
     [/导出好了，共 (\d+) 个文件。/g, { en: "Exported $1 files. ", ja: "$1 ファイルを書き出しました。" }],
     [/有 (\d+) 个找不到，跳过了。/g, { en: "$1 couldn't be found and were skipped.", ja: "$1 件は見つからないためスキップしました。" }],
     [/文本太长，最多 (\d+) 字/g, { en: "The text is too long (at most $1 characters)", ja: "テキストが長すぎます（最大 $1 文字）" }],
@@ -1484,14 +1514,24 @@
     [/(\d)\s*个/g,       { en: "$1",             ja: "$1 個" }],
     [/(\d)\s*段/g,       { en: "$1 clips",       ja: "$1 本" }],
     [/(\d)\s*行/g,       { en: "$1 rows",        ja: "$1 行" }],
-    [/^选了\s*/,          { en: "Selected ",      ja: "選択 " }],
+    [/^选了\s*/,          { en: "Selected ",      ja: "選択中 " }],
     [/^全部(?=\s*\d)/,     { en: "All",            ja: "すべて" }],
     [/^女声(?=\s*\d)/,     { en: "Female",         ja: "女性" }],
     [/^男声(?=\s*\d)/,     { en: "Male",           ja: "男性" }],
     [/耗时\s*/g,          { en: "took ",          ja: "所要 " }],
     /* 导出文件名预览的兜底词。两个字，低于子串替换的三字门槛，
        所以单独列一条。 */
-    [/(^|[_\-])台词(?=[_\-.]|$)/g, { en: "$1line", ja: "$1台詞" }]
+    [/(^|[_\-])台词(?=[_\-.]|$)/g, { en: "$1line", ja: "$1セリフ" }]
+  ];
+
+  /* 英文里残留的全角标点（拼接出来的句子常见）：在词典和子串替换之后统一换成半角。
+     要放在最后：先换了标点，带标点的词条就对不上了。用户内容有 translate="no"，碰不到。 */
+  var POST = [
+    [/\s*（/g,  { en: " (" }],
+    [/）/g,      { en: ")" }],
+    [/：\s*/g,   { en: ": " }],
+    [/，\s*/g,   { en: ", " }],
+    [/([A-Za-z0-9)\]”])。\s*/g, { en: "$1. " }]
   ];
 
   var DICTS = { zh: null, en: EN, ja: JA };
@@ -1528,15 +1568,9 @@
     return tmp.nodeValue;
   }
 
-  function swapText(node) {
-    var had = origText.has(node);
-    var base = had ? origText.get(node) : node.nodeValue;
-    if (!had) {
-      if (!/[一-鿿]/.test(base)) return;   // 没中文就不记，省内存
-      origText.set(node, base);
-    }
+  // 一段中文 -> 当前语言。先整句查词典，查不到再走片段规则和子串替换。查不到返回 null。
+  function translate(key) {
     var d = dict();
-    var key = base.trim();
     var hit = d && Object.prototype.hasOwnProperty.call(d, key) ? d[key] : null;
     if (hit === null && d) {
       // 整串查不到，试片段规则
@@ -1567,6 +1601,22 @@
       }
       if (used) hit = piece;
     }
+    if (hit !== null && cur === "en") {
+      for (var qi = 0; qi < POST.length; qi++) hit = hit.replace(POST[qi][0], POST[qi][1].en);
+      hit = hit.replace(/\s+$/, "");
+    }
+    return hit;
+  }
+
+  function swapText(node) {
+    var had = origText.has(node);
+    var base = had ? origText.get(node) : node.nodeValue;
+    if (!had) {
+      if (!/[一-鿿]/.test(base)) return;   // 没中文就不记，省内存
+      origText.set(node, base);
+    }
+    var key = base.trim();
+    var hit = translate(key);
     // 保留原来的前后空白，否则相邻行会粘在一起
     var want = hit === null ? base : base.replace(key, hit);
     if (node.nodeValue !== want) node.nodeValue = want;
@@ -1588,8 +1638,8 @@
         if (!saved) { saved = {}; origAttr.set(el, saved); }
         saved[a] = base;
       }
-      var d = dict();
-      var hit = d && Object.prototype.hasOwnProperty.call(d, base.trim()) ? d[base.trim()] : null;
+      // 属性也走同一套：「删除 X」「试听第 1 版」这种拼出来的提示以前只认整句，一律不翻
+      var hit = cur === "zh" ? null : translate(base.trim());
       var want = hit === null ? base : hit;
       saved["\u0000" + a] = want;
       // 值没变就别写：setAttribute 即使写入相同的值也会触发 observer，
