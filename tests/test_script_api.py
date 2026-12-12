@@ -397,10 +397,10 @@ def test_pauses_generate_segments_and_join_with_silence(env, monkeypatch):
 
 def test_xlang_default_falls_back_to_an_installed_engine(env, monkeypatch):
     app, c, calls = env
-    monkeypatch.setattr(app, "worker_status", lambda e: {"installed": e == "qwen"})
+    monkeypatch.setattr(app, "worker_installed", lambda e: e == "qwen")
     assert app.xlang_default("en") == "en-qwen"            # Chatterbox 没装，退到 Qwen3
     assert app.xlang_default("zh") == "zh-qwen"            # CosyVoice 没装，退到 Qwen3
-    monkeypatch.setattr(app, "worker_status", lambda e: {"installed": e in ("chatterbox", "qwen", "cosyvoice")})
+    monkeypatch.setattr(app, "worker_installed", lambda e: e in ("chatterbox", "qwen", "cosyvoice"))
     assert app.xlang_default("en") == "en-chatterbox" and app.xlang_default("zh") == "zh-cosyvoice"
 
 
@@ -433,6 +433,7 @@ def test_subtitles_with_alignment_split_cues_and_give_mouth_shapes(env, monkeypa
     app, c, calls = env
     _gen_one(app, c, monkeypatch, calls, "おはよう。今日は早いね。")
     monkeypatch.setattr(app, "worker_status", lambda e: {"installed": True, "ready": True, "running": True})
+    monkeypatch.setattr(app, "worker_installed", lambda e: True)
     seen = []
 
     def fake_align(file, line_id, lang, take, text):
@@ -471,6 +472,7 @@ def test_align_take_caches_on_the_take(env, monkeypatch):
 def _fake_asr(app, monkeypatch, heard_by_text):
     """假的对齐组件：找到这个文件是哪句台词的版本，按台词给出「听到的」文字。"""
     monkeypatch.setattr(app, "worker_status", lambda e: {"installed": True, "ready": True, "running": True})
+    monkeypatch.setattr(app, "worker_installed", lambda e: True)
     posts = []
 
     def fake_http(url, data=None, timeout=5, method=None):
@@ -545,6 +547,7 @@ def test_pause_marks_stay_out_of_subtitles_and_alignment(env, monkeypatch):
     app, c, calls = env
     _gen_one(app, c, monkeypatch, calls, "眠い[0.3s]ね。")
     monkeypatch.setattr(app, "worker_status", lambda e: {"installed": True, "ready": True, "running": True})
+    monkeypatch.setattr(app, "worker_installed", lambda e: True)
     sent = []
     monkeypatch.setattr(app, "_align_take", lambda f, i, L, t, text: sent.append(text) or [])
     z = zipfile.ZipFile(io.BytesIO(c.post("/api/script/s/export", headers=H,
@@ -575,6 +578,7 @@ def test_listening_check_uses_the_components_reading_score(env, monkeypatch):
     app, c, calls = env
     _fake_long(app, monkeypatch, calls, seconds=1.0)
     monkeypatch.setattr(app, "worker_status", lambda e: {"installed": True, "ready": True, "running": True})
+    monkeypatch.setattr(app, "worker_installed", lambda e: True)
     sent = []
     # 组件按读音比：汉字写法不同但读音一样，分数 0
     monkeypatch.setattr(app, "http_json", lambda url, data=None, timeout=5, method=None:
@@ -617,8 +621,23 @@ def test_export_notes_lines_flagged_as_misread_and_stops_waiting_for_a_dead_comp
         raise RuntimeError("组件起不来")
     monkeypatch.setattr(app, "_align_take", broken)
     monkeypatch.setattr(app, "worker_status", lambda e: {"installed": True, "ready": False, "running": False})
+    monkeypatch.setattr(app, "worker_installed", lambda e: True)
     z = zipfile.ZipFile(io.BytesIO(c.post("/api/script/s/export", headers=H,
                                           json={"preset": "ue5", "subtitles": True}).content))
     note = z.read("导出说明.txt").decode("utf-8")
     assert len(tries) == 1 and "ja/anna_002.srt" in z.namelist()
     assert "可能念错" in note and "「ぜんぜんちがう」" in note and "没装" not in note and "没对齐上" in note
+
+
+def test_library_listing_never_probes_engine_ports(env, monkeypatch):
+    """Windows 上探一个没开的端口要 2 秒：列台词库不能去探（以前 6 句的库要 12 秒）。"""
+    app, c, calls = env
+    c.post("/api/script/s/import", headers={**H, "X-Lang": "ja-irodori"}, content="Anna: おはよう。".encode())
+    c.post("/api/script", headers=H, json={"file": "s", "add_languages": ["en", "zh"],
+                                           "cast": {"Anna": {"voice": "cap:f_calm30", "lang": "ja-irodori"}}})
+
+    def boom(*a, **k):
+        raise AssertionError("不该探引擎端口")
+    monkeypatch.setattr(app, "worker_status", boom)
+    monkeypatch.setattr(app, "http_json", boom)
+    assert c.get("/api/scripts").status_code == 200 and c.get("/api/script/s").status_code == 200

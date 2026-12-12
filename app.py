@@ -522,9 +522,16 @@ def last_error(name: str, keep: int = 3) -> str:
     return " / ".join(lines[-keep:])[:300]
 
 
+def worker_installed(name: str) -> bool:
+    """只看装没装（看文件），不碰网络。Windows 上连一个没人监听的本机端口要等约 2 秒，
+    台词库列表每个角色、每种语言都要问一次，用 worker_status 会拖到十几秒。"""
+    w = WORKERS[name]
+    return w["python"] is not None and all(f.exists() for f in w["files"])
+
+
 def worker_status(name: str) -> dict:
     w = WORKERS[name]
-    installed = w["python"] is not None and all(f.exists() for f in w["files"])
+    installed = worker_installed(name)
     st = {"installed": installed, "running": False, "ready": False, "error": None, "device": None,
           "title": w["title"], "load_seconds": None}
     if not installed:
@@ -779,7 +786,7 @@ def voices():
     if speakers:
         vs = [{"id": str(st["id"]), "name": sp["name"], "gender": st["name"]} for sp in speakers for st in sp.get("styles", [])]
         result.append({"code": AIVIS_LANG, "label": "日本語 · AivisSpeech", "engine": "aivis", "voices": vs})
-    if worker_status("irodori")["installed"]:
+    if worker_installed("irodori"):
         vs = [{"id": "ref:" + c["id"], "name": c["name"], "gender": "我克隆的音色", "sex": None, "cloned": True}
               for c in load_clones() if c["engine"] == "irodori"]
         vs += [{"id": "custom", "name": "自己描述声音", "gender": "只用下面的描述", "sex": None}]
@@ -810,7 +817,7 @@ def voices():
         result.append({"code": "en-chatterbox", "label": "English · Chatterbox",
                        "engine": "chatterbox", "voices": cb_voices,
                        "instruct": "", "placeholder": ""})
-    if worker_status("qwen")["installed"]:
+    if worker_installed("qwen"):
         design = [{"id": "ref:" + c["id"], "name": c["name"], "gender": "我克隆的音色", "sex": None, "cloned": True}
                   for c in load_clones() if c["engine"] == "qwen"]
         design += [{"id": "design", "name": "自己描述声音", "gender": "只用下面的描述", "sex": None}]
@@ -1201,7 +1208,7 @@ def engines_all():
 def engine_install(name: str):
     if name not in WORKERS:
         raise HTTPException(404, "没有这个引擎")
-    if worker_status(name)["installed"]:
+    if worker_installed(name):
         return engine_status(name)
     install_start(name)
     return engine_status(name)
@@ -2052,7 +2059,7 @@ XLANG_CANDIDATES = {"ja": ["ja-irodori", "ja-qwen"], "en": ["en-chatterbox", "en
 def xlang_default(lang: str) -> str:
     cands = [t for t in XLANG_CANDIDATES.get(lang, []) if t in ENGINE_LANGS]
     for t in cands:
-        if worker_status(ENGINE_LANGS[t][0]).get("installed"):
+        if worker_installed(ENGINE_LANGS[t][0]):
             return t
     return cands[0] if cands else ""
 
@@ -2463,7 +2470,7 @@ class CheckRequest(BaseModel):
 def check_script(name: str, req: CheckRequest):
     """给已有的版本补做听写校对（比如装组件之前生成的）。"""
     lib = load_script(name)
-    if not worker_status("align").get("installed"):
+    if not worker_installed("align"):
         raise HTTPException(400, "要先在「引擎」页装「对齐与校对」组件")
     langs = [x for x in (slib.lang_code(c) for c in req.langs) if x in lib["languages"]] or lib["languages"]
     items = []
@@ -2550,7 +2557,7 @@ def _run_script_job(file: str, plan: list) -> None:
                     _job["failed"].append({"id": line_id, "lang": lang, "原因": f"{type(e).__name__}: {e}"})
                 _job["done"] += 1
             if _job["made"] and not _job["cancel"]:
-                if worker_status("align").get("installed"):
+                if worker_installed("align"):
                     try:
                         _check_takes(file, _job["made"])  # 全部生成完再统一听写，免得来回切引擎
                     except Exception as e:
@@ -2808,7 +2815,7 @@ def export_script(name: str, req: ScriptExportRequest):
     lufs = req.lufs if req.preset != "raw" else None
     langs = [x for x in (slib.lang_code(c) for c in req.langs) if x in lib["languages"]] or lib["languages"]
     multi = len(langs) > 1
-    align_installed = bool(req.subtitles and worker_status("align").get("installed"))
+    align_installed = bool(req.subtitles and worker_installed("align"))
     align_ok = align_installed
     align_fail, suspect = [], []
     buf = io.BytesIO()
@@ -3059,7 +3066,7 @@ if __name__ == "__main__":
     if stale:
         print("收掉了上次留下的引擎进程：%s" % "、".join(stale))
     # 主力日语引擎在后台先加载，省去第一次生成时的等待
-    if worker_status("irodori")["installed"]:
+    if worker_installed("irodori"):
         worker_start("irodori")
         print("正在后台预加载 Irodori…")
     print("声坊已启动：在浏览器打开 http://127.0.0.1:7860   （关闭本窗口即退出）")
