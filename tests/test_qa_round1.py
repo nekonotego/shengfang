@@ -116,3 +116,50 @@ def test_duplicate_character_name_rejected(env):
     char(c, "梅")
     r = c.post("/api/characters", headers=H, json={"name": "梅", "lang": "ja-irodori", "voice": "ref:none", "seed": 2})
     assert r.status_code == 400
+
+
+def _hist(app, name, text, character="", lang="ja"):
+    import numpy as np, soundfile as sf
+    sr = 24000
+    a = np.zeros(sr, dtype="float32"); a[sr // 4: sr // 2] = 0.3
+    sf.write(str(app.OUT / name), a, sr, subtype="PCM_24")
+    app.add_history([{"id": name[:-4], "kind": "tts", "file": name, "text": text, "character": character,
+                      "lang": lang, "duration": 1.0}])
+
+
+def test_clip_export_names_raw_and_custom(env):
+    import io, zipfile, soundfile as sf
+    app, c, calls = env
+    _hist(app, "a1.wav", "アンナ、行くぞ。", "梅"); _hist(app, "a2.wav", "x", "CON"); _hist(app, "a3.wav", "x", "CON")
+    body = {"entries": [{"file": "a1.wav", "name": "アンナ、行くぞ。", "character": "梅", "lang": "ja"},
+                        {"file": "a2.wav", "name": "", "character": "CON"},
+                        {"file": "a3.wav", "name": "", "character": "CON"}],
+            "preset": "raw", "rate": 0, "bits": 0, "mono": False, "lufs": None, "trim": False,
+            "fade_in": 0, "fade_out": 0, "pattern": "{character}"}
+    r = c.post("/api/export", headers=H, json=body)
+    assert r.status_code == 200, r.text
+    z = zipfile.ZipFile(io.BytesIO(r.content))
+    names = sorted(n for n in z.namelist() if n.endswith(".wav"))
+    assert names == ["_CON-2.wav", "_CON.wav", "梅.wav"]               # 保留名加前缀、重名用固定序号
+    info = sf.info(io.BytesIO(z.read("梅.wav")))
+    assert info.subtype == "PCM_24" and info.frames == 24000          # 原样：位深不降、首尾不掐
+    assert "-custom" not in r.headers["Content-Disposition"]
+    body.update(preset="ue5", pattern="{index}_{name}")
+    r = c.post("/api/export", headers=H, json=body)
+    assert "-custom" in r.headers["Content-Disposition"]
+    assert any("アンナ" in n for n in zipfile.ZipFile(io.BytesIO(r.content)).namelist())   # 假名不再被换成 _
+    body["lufs"] = -99
+    assert c.post("/api/export", headers=H, json=body).status_code == 422
+
+
+def test_script_takes_listed_and_unknown_export_lang(env):
+    app, c, calls = env
+    imp(c, "lib", JA)
+    a = char(c, "アンナ")
+    c.post("/api/script", headers=H, json={"file": "lib", "cast": {"アンナ": {"character": a}}})
+    c.post("/api/script/lib/generate", headers=H, json={})
+    wait_job(c, "lib")
+    takes = c.get("/api/script-takes").json()              # 每句 1 版时生成完自动选定
+    assert len(takes) == 6 and takes[0]["kind"] == "line" and takes[0]["character"] == "アンナ"
+    r = c.post("/api/script/lib/export", headers=H, json={"preset": "ue5", "langs": ["jp"]})
+    assert r.status_code == 400 and "jp" in r.json()["detail"]

@@ -33,3 +33,21 @@ def test_extract_refuses_escape(tmp_path, bad):
 def test_no_app_message():
     with pytest.raises(sfbuild.Fail):
         sfbuild.find_app(1)
+
+
+def test_stale_files_only_from_old_manifest(tmp_path):
+    out = tmp_path / "out"
+    (out / "en").mkdir(parents=True)
+    for f in ("en/a1.wav", "en/a2.wav", "en/a2.srt", "notes.txt"):
+        (out / f).write_bytes(b"x")
+    (out / "manifest.csv").write_text("id,file\na1,en/a1.wav\na2,en/a2.wav\n../x,../x.wav\n", encoding="utf-8")
+    stale = sorted(os.path.relpath(f, out).replace(os.sep, "/") for f in sfbuild.stale_files(str(out), ["en/a1.wav"]))
+    assert stale == ["en/a2.srt", "en/a2.wav"]          # 用户自己放的 notes.txt、路径越界的都不碰
+
+
+def test_bad_preset_and_lufs_rejected():
+    for argv in (["x", "--preset", "nope"], ["x", "--lufs", "-99"]):
+        with pytest.raises(SystemExit) as e:
+            sfbuild.main(argv)
+        assert e.value.code == 2
+    assert sfbuild.main.__module__ == "sfbuild"

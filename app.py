@@ -94,6 +94,16 @@ WORKERS = {
     },
 }
 
+# 同一台电脑上开两份声坊（比如测试版和正式版装在不同文件夹）时，引擎端口会撞：
+# 两边的令牌不同，会互相把对方的引擎当成"上次留下的"停掉。用这个变量把整组端口挪开。
+try:
+    _PORT_SHIFT = int(os.environ.get("SHENGFANG_WORKER_PORT_BASE", "7862")) - 7862
+except ValueError:
+    _PORT_SHIFT = 0
+if 0 < 7862 + _PORT_SHIFT < 65000:
+    for _w in WORKERS.values():
+        _w["port"] += _PORT_SHIFT
+
 for _n in MOCK & {"qwen", "irodori", "chatterbox", "cosyvoice", "align"}:
     WORKERS[_n]["python"] = Path(sys.executable)
     WORKERS[_n]["cmd"].append("--mock")
@@ -688,6 +698,12 @@ def _mark_serving():
     _serving["on"] = True
 
 
+@app.on_event("shutdown")
+def _on_shutdown():
+    # 被 SIGTERM 正常停掉时也收掉引擎（只靠 atexit，有的启动方式下引擎会变成孤儿进程）
+    _stop_workers()
+
+
 @atexit.register
 def _stop_workers():
     for name, proc in list(_procs.items()):
@@ -1192,7 +1208,7 @@ SETUP_NOTES = {
                  "语气指示里可以写「用四川话」「语速稍快」这类要求。\n"
                  "它和其他引擎的区别：没有内置音色，声音完全由一段参考音频决定。"
                  "本程序已经接好仓库自带的一段中文女声，所以装完就能直接生成；"
-                 "要做自己的角色，到克隆页上传 5–10 秒干净录音，存成角色之后"
+                 "要做自己的角色，在「试音」页的「克隆音色」里上传 5–10 秒干净录音，存成角色之后"
                  "同一个角色每次都是同一个声音。",
     "chatterbox": "Chatterbox，英语主力（Resemble AI，MIT）。官方盲测里胜过 ElevenLabs，"
                   "5–10 秒录音就能克隆。输出带听不见的 PerTh 水印，用来标明这是 AI 生成的。",
@@ -1445,6 +1461,37 @@ def dict_delete(word: str):
 @app.get("/api/history")
 def history():
     return load_history()
+
+
+@app.get("/api/script-takes")
+def script_takes():
+    """各台词库里选定的版本，给对轨的素材列表和「导出片段」用。
+    台词库生成时不进「记录」（太多了会把试音的记录淹掉），但对轨和导出片段要能用到它们。"""
+    out = []
+    for f in sorted(SCRIPTS.glob("*.json")):
+        try:
+            lib = load_script(f.stem)
+        except HTTPException:
+            continue
+        name = "草稿" if f.stem == SCRIPT_DRAFT else lib.get("name") or f.stem
+        for ln in lib["lines"]:
+            if ln.get("removed"):
+                continue
+            for L in lib.get("languages") or []:
+                v = slib.view(lib, ln, L)
+                pk = v["pick"]
+                if not v["text"] or not isinstance(pk, int) or not 0 <= pk < len(v["takes"]):
+                    continue
+                t = v["takes"][pk]
+                if not out_path(t.get("file", "")):
+                    continue
+                out.append({"id": f"{f.stem}|{ln['id']}|{L}", "kind": "line", "file": t["file"],
+                            "text": check_text(v["text"]),          # [0.5s] 是给生成用的，不进素材名和文件名
+                            "character": ln.get("speaker", ""), "lang": L, "duration": t.get("duration") or 0,
+                            "script": name, "line_id": ln["id"]})
+                if len(out) >= 3000:
+                    return out
+    return out
 
 
 @app.delete("/api/history/{item_id}")
@@ -1806,24 +1853,106 @@ import audio_post as apx
 
 # 各引擎的导入要求。单声道是 UE5/Unity 做 3D 衰减的前提：立体声素材不会被空间化。
 EXPORT_PRESETS = {
-    "ue5": {"rate": 48000, "bits": 16, "mono": True, "lufs": -16.0,
+    "ue5": {"rate": 48000, "bits": 16, "mono": True, "lufs": -16.0, "peak": -1.0, "trim": True, "fade_in": 0, "fade_out": 10,
             "label": "Unreal Engine 5",
             "note": "48 kHz / 16-bit PCM / 单声道。要做 3D 衰减就必须单声道，立体声素材 UE 不会空间化。"},
-    "unity": {"rate": 48000, "bits": 16, "mono": True, "lufs": -16.0,
+    "unity": {"rate": 48000, "bits": 16, "mono": True, "lufs": -16.0, "peak": -1.0, "trim": True, "fade_in": 0, "fade_out": 10,
               "label": "Unity",
               "note": "48 kHz / 16-bit PCM / 单声道。"},
-    "wwise": {"rate": 48000, "bits": 24, "mono": False, "lufs": -16.0,
+    "wwise": {"rate": 48000, "bits": 24, "mono": False, "lufs": -16.0, "peak": -1.0, "trim": True, "fade_in": 0, "fade_out": 10,
               "label": "Wwise",
               "note": "48 kHz / 24-bit，声道保持原样。压缩交给 Wwise 自己做，所以源文件给足精度。"},
-    "fmod": {"rate": 48000, "bits": 24, "mono": False, "lufs": -16.0,
+    "fmod": {"rate": 48000, "bits": 24, "mono": False, "lufs": -16.0, "peak": -1.0, "trim": True, "fade_in": 0, "fade_out": 10,
              "label": "FMOD",
              "note": "48 kHz / 24-bit，声道保持原样。"},
-    "raw": {"rate": 0, "bits": 0, "mono": False, "lufs": None,
+    # 原样：真的什么都不动（首尾静音、淡出也不做）
+    "raw": {"rate": 0, "bits": 0, "mono": False, "lufs": None, "peak": -1.0, "trim": False, "fade_in": 0, "fade_out": 0,
             "label": "原样",
             "note": "不改采样率、不改位深、不动响度，只按命名规则打包。"},
 }
 
 SUBTYPE = {16: "PCM_16", 24: "PCM_24", 32: "FLOAT"}
+
+# zip 里的说明文件：按界面语言写（文件名也是）。拿到 zip 的人不一定看得懂中文。
+NOTE_FILE = {"zh": "导出说明.txt", "en": "export-notes.txt", "ja": "書き出し説明.txt"}
+NOTE = {
+    "en": {"声坊台词库导出：": "Shengfang line library export: ", "声坊导出：": "Shengfang export: ",
+           "共 {n} 个音频。文件名就是台词 ID。": "{n} audio files. File names are the line IDs.",
+           "没有导出的句子：": "Lines not exported:",
+           "这些句子导出了，但听写校对标了「可能念错」，建议再听一下：": "Exported, but the listening check flagged these as possibly misread; give them another listen:",
+           "每句旁边有同名的 .srt、.vtt（字幕）和 .json（时间表：逐字时间和口型 A I U E O N）。":
+               "Each line has .srt and .vtt subtitles and a .json timing file (per-character timing and mouth shapes A I U E O N) next to it.",
+           "没装「对齐与校对」组件，字幕是整句一条，时间表里没有逐字时间和口型。":
+               "The Align and check component isn't installed, so subtitles are one cue per line and the timing file has no per-character timing or mouth shapes.",
+           "这些句子没对齐上，退回整句字幕：": "These lines couldn't be aligned and fell back to whole-line subtitles:",
+           "（参数手动改过，以下面为准）": " (settings changed by hand; the values below apply)",
+           "采样率": "Sample rate", "位深": "Bit depth", "声道": "Channels", "响度": "Loudness",
+           "淡入/淡出": "Fade in/out", "首尾静音": "Leading/trailing silence", "保持原样": "unchanged",
+           "单声道": "mono", "不处理": "not adjusted", "上限": "ceiling", "掐掉": "trimmed", "保留": "kept",
+           "共 {n} 个文件。": "{n} files.", "逐个文件做了什么：": "What was done to each file:",
+           "响度按 ITU-R BS.1770-4 测量（K 加权 + 门限），真峰值按 4 倍过采样估计。":
+               "Loudness measured per ITU-R BS.1770-4 (K-weighted, gated); true peak estimated with 4x oversampling.",
+           "音频文件找不到了": "audio file is missing", "听写出来是": "heard as",
+           "待生成": "not generated", "需重做": "needs redo", "未选定": "no take picked", "已选定": "picked",
+           "已从剧本删除": "removed from script", "没有译文": "no translation", "找不到，跳过": "not found, skipped",
+           "没导出": "not exported"},
+    "ja": {"声坊台词库导出：": "声坊 セリフ帳の書き出し：", "声坊导出：": "声坊 書き出し：",
+           "共 {n} 个音频。文件名就是台词 ID。": "音声 {n} 件。ファイル名はセリフ ID です。",
+           "没有导出的句子：": "書き出していない行：",
+           "这些句子导出了，但听写校对标了「可能念错」，建议再听一下：": "書き出しましたが、聞き取り校正で読み間違いの疑いがある行です。もう一度聞いてください：",
+           "每句旁边有同名的 .srt、.vtt（字幕）和 .json（时间表：逐字时间和口型 A I U E O N）。":
+               "各行の横に同じ名前の .srt・.vtt（字幕）と .json（タイミング表：文字ごとの時間と口の形 A I U E O N）があります。",
+           "没装「对齐与校对」组件，字幕是整句一条，时间表里没有逐字时间和口型。":
+               "「アラインと校正」コンポーネントが入っていないため、字幕は 1 行 1 つで、タイミング表に文字ごとの時間と口の形はありません。",
+           "这些句子没对齐上，退回整句字幕：": "アラインできず、1 行まとめての字幕にした行：",
+           "（参数手动改过，以下面为准）": "（設定を手動で変更。下の値が実際の設定です）",
+           "采样率": "サンプリングレート", "位深": "ビット深度", "声道": "チャンネル", "响度": "ラウドネス",
+           "淡入/淡出": "フェードイン/アウト", "首尾静音": "前後の無音", "保持原样": "そのまま",
+           "单声道": "モノラル", "不处理": "調整なし", "上限": "上限", "掐掉": "カット", "保留": "そのまま",
+           "共 {n} 个文件。": "全 {n} ファイル。", "逐个文件做了什么：": "ファイルごとの処理：",
+           "响度按 ITU-R BS.1770-4 测量（K 加权 + 门限），真峰值按 4 倍过采样估计。":
+               "ラウドネスは ITU-R BS.1770-4（K 特性・ゲート付き）で測定、トゥルーピークは 4 倍オーバーサンプリングで推定しています。",
+           "音频文件找不到了": "音声ファイルが見つかりません", "听写出来是": "聞き取り結果",
+           "待生成": "未生成", "需重做": "要再生成", "未选定": "未決定", "已选定": "決定済み",
+           "已从剧本删除": "台本から削除", "没有译文": "訳文なし", "找不到，跳过": "見つからないためスキップ",
+           "没导出": "書き出していません"},
+}
+PRESET_TEXT = {   # 预设的名字和说明（界面那边由 i18n.js 翻，zip 说明在这里翻）
+    "en": {"原样": "As is",
+           "48 kHz / 16-bit PCM / 单声道。要做 3D 衰减就必须单声道，立体声素材 UE 不会空间化。":
+               "48 kHz / 16-bit PCM / mono. 3D attenuation needs mono; UE won't spatialise stereo assets.",
+           "48 kHz / 16-bit PCM / 单声道。": "48 kHz / 16-bit PCM / mono.",
+           "48 kHz / 24-bit，声道保持原样。压缩交给 Wwise 自己做，所以源文件给足精度。":
+               "48 kHz / 24-bit, channels unchanged. Wwise does its own compression, so the sources keep full precision.",
+           "48 kHz / 24-bit，声道保持原样。": "48 kHz / 24-bit, channels unchanged.",
+           "不改采样率、不改位深、不动响度，只按命名规则打包。": "Sample rate, bit depth and loudness untouched; files are only renamed and packed."},
+    "ja": {"原样": "そのまま",
+           "48 kHz / 16-bit PCM / 单声道。要做 3D 衰减就必须单声道，立体声素材 UE 不会空间化。":
+               "48 kHz / 16-bit PCM / モノラル。3D の距離減衰にはモノラルが必要で、ステレオ素材は UE で立体化されません。",
+           "48 kHz / 16-bit PCM / 单声道。": "48 kHz / 16-bit PCM / モノラル。",
+           "48 kHz / 24-bit，声道保持原样。压缩交给 Wwise 自己做，所以源文件给足精度。":
+               "48 kHz / 24-bit、チャンネルはそのまま。圧縮は Wwise に任せるので、元ファイルは精度を落としません。",
+           "48 kHz / 24-bit，声道保持原样。": "48 kHz / 24-bit、チャンネルはそのまま。",
+           "不改采样率、不改位深、不动响度，只按命名规则打包。": "サンプリングレート・ビット深度・ラウドネスは変えず、命名ルールどおりにまとめるだけです。"},
+}
+
+
+def note_lang(lang: str) -> str:
+    return lang if lang in NOTE_FILE else "zh"
+
+
+def nt(lang: str, key: str, **kw) -> str:
+    """说明文件的一句话。中文是原文；别的语言查表，查不到就用中文。"""
+    s = (NOTE.get(lang) or {}).get(key) or (PRESET_TEXT.get(lang) or {}).get(key) or key
+    return s.format(**kw) if kw else s
+
+
+def nt_reason(lang: str, text: str) -> str:
+    """跳过原因里的固定短语（状态名、「音频文件找不到了」……）换成对应语言。"""
+    for k, v in sorted((NOTE.get(lang) or {}).items(), key=lambda kv: -len(kv[0])):
+        if len(k) >= 2 and "{" not in k:
+            text = text.replace(k, v)
+    return text.replace("：", ": ").replace("「", "“").replace("」", "”") if lang == "en" else text
 
 
 def out_path(name: str):
@@ -1923,13 +2052,14 @@ class ExportRequest(BaseModel):
     rate: int | None = None            # 不填就用 preset 的
     bits: int | None = None
     mono: bool | None = None
-    lufs: float | None = -16.0
+    lufs: float | None = Field(-16.0, ge=-40.0, le=0.0)   # -99 这种会导出一堆近乎静音的文件
     peak: float = Field(-1.0, ge=-12.0, le=0.0)
     fade_in: float = Field(0.0, ge=0.0, le=5000.0)
     fade_out: float = Field(10.0, ge=0.0, le=5000.0)   # 默认给 10ms，掐掉结尾的爆音
     trim: bool = True
     pattern: str = Field("{index}_{character}_{name}", max_length=200)
     start: int = Field(1, ge=0, le=99999)
+    ui_lang: str = "zh"                # zip 里的说明文件用哪种语言写
 
 
 def prepare_export(p, *, mono, trim, rate, lufs, peak, fade_in, fade_out, bits, info=None):
@@ -1962,8 +2092,16 @@ def prepare_export(p, *, mono, trim, rate, lufs, peak, fade_in, fade_out, bits, 
     if fade_in or fade_out:
         audio = apx.fade(audio, sr, fade_in, fade_out)
 
-    # 位深：PCM 要先夹住，否则溢出会绕回去变成爆音
-    sub = SUBTYPE.get(bits) or SUBTYPE[16]
+    # 位深：0 = 保持源文件的位深（以前一律写成 16-bit，24/32-bit 的源会被降精度）
+    if bits:
+        sub = SUBTYPE.get(bits) or SUBTYPE[16]
+    else:
+        try:
+            src = sf.info(str(p)).subtype
+        except RuntimeError:
+            src = ""
+        sub = src if src in SUBTYPE.values() else SUBTYPE[16]
+    # PCM 要先夹住，否则溢出会绕回去变成爆音
     if sub.startswith("PCM"):
         over = float(np.max(np.abs(audio))) if audio.size else 0.0
         if over > 1.0:
@@ -1990,7 +2128,11 @@ def export_for_engine(req: ExportRequest):
     rate = pre["rate"] if req.rate is None else req.rate
     bits = pre["bits"] if req.bits is None else req.bits
     mono = pre["mono"] if req.mono is None else req.mono
-    lufs = req.lufs if req.preset != "raw" else None
+    lufs = req.lufs
+    # 和预设不一样就是「手动改过」：说明文件和下载名都照实写，别还写着 UE5 48k/16-bit
+    custom = any(v != pre.get(k) for k, v in (("rate", rate), ("bits", bits), ("mono", mono), ("lufs", lufs),
+                                              ("trim", req.trim), ("fade_in", req.fade_in),
+                                              ("fade_out", req.fade_out))) or (lufs is not None and req.peak != pre["peak"])
 
     buf = io.BytesIO()
     used, report = set(), []
@@ -2018,28 +2160,38 @@ def export_for_engine(req: ExportRequest):
                                          "{index} {name} {character} {lang}"
                                          % "、".join("{%s}" % u for u in unknown[:4]))
             arc = _PLACEHOLDER.sub(lambda m: fields[m.group(1)], req.pattern)
+            if "{" in arc or "}" in arc:            # {index:>5}、{ } 这种：别悄悄变成怪文件名
+                raise HTTPException(400, "命名规则里有认不出的占位符：%s。可用的是 "
+                                         "{index} {name} {character} {lang}" % re.findall(r"\{[^{}]*\}?|\}", arc)[0])
             arc = export_name(arc, p.stem).strip("_-") or p.stem
+            if slib.is_reserved(arc):               # CON、NUL：Windows 上打不开也删不掉
+                arc = "_" + arc
+            # 重名加固定的序号（-2、-3…），不用随机串：每次导出名字一样，重新导进引擎不会变成一批新资源
+            stem, k = arc, 2
+            while f"{arc}.wav".lower() in used:
+                arc, k = f"{stem}-{k}", k + 1
             arc = f"{arc}.wav"
-            while arc in used:
-                arc = f"{arc[:-4]}-{uuid.uuid4().hex[:4]}.wav"
-            used.add(arc)
+            used.add(arc.lower())
 
             tmp = io.BytesIO()
             sf.write(tmp, audio, sr, subtype=sub, format="WAV")
             z.writestr(arc, tmp.getvalue())
             report.append({"文件": e.file, "导出为": arc, "处理": notes})
 
-        readme = [f"声坊导出：{pre['label']}", "",
-                  pre["note"], "",
-                  f"采样率：{rate or '原样'} Hz",
-                  f"位深：{bits or '原样'} bit",
-                  f"声道：{'单声道' if mono else '原样'}",
-                  f"响度：{'不处理' if lufs is None else f'{lufs} LUFS（上限 {req.peak} dBTP）'}",
-                  f"淡入/淡出：{req.fade_in:.0f} / {req.fade_out:.0f} ms",
-                  f"首尾静音：{'掐掉' if req.trim else '保留'}", "",
-                  f"共 {len(used)} 个文件。", "",
-                  "响度按 ITU-R BS.1770-4 测量（K 加权 + 门限），真峰值按 4 倍过采样估计。",
-                  "", "逐个文件做了什么：",
+        ul = note_lang(req.ui_lang)
+        T = lambda k, **kw: nt(ul, k, **kw)                                  # noqa: E731
+        sep = ": " if ul == "en" else "："
+        readme = [T("声坊导出：") + T(pre["label"]) + (T("（参数手动改过，以下面为准）") if custom else ""), "",
+                  T(pre["note"]), "",
+                  T("采样率") + sep + (f"{rate} Hz" if rate else T("保持原样")),
+                  T("位深") + sep + (f"{bits} bit" if bits else T("保持原样")),
+                  T("声道") + sep + (T("单声道") if mono else T("保持原样")),
+                  T("响度") + sep + (T("不处理") if lufs is None else f"{lufs} LUFS ({T('上限')} {req.peak} dBTP)"),
+                  T("淡入/淡出") + sep + f"{req.fade_in:.0f} / {req.fade_out:.0f} ms",
+                  T("首尾静音") + sep + (T("掐掉") if req.trim else T("保留")), "",
+                  T("共 {n} 个文件。", n=len(used)), "",
+                  T("响度按 ITU-R BS.1770-4 测量（K 加权 + 门限），真峰值按 4 倍过采样估计。"),
+                  "", T("逐个文件做了什么："),
                   ]
         for x in report:
             if x.get("导出为"):
@@ -2047,12 +2199,12 @@ def export_for_engine(req: ExportRequest):
                               ("   [" + "，".join(x.get("处理") or []) + "]")
                               if x.get("处理") else ""))
             else:
-                readme.append("  %s  —  %s" % (x["文件"], x.get("结果", "没导出")))
-        z.writestr("导出说明.txt", "\n".join(readme))
+                readme.append("  %s  —  %s" % (x["文件"], nt_reason(ul, x.get("结果", "没导出"))))
+        z.writestr(NOTE_FILE[ul], "\n".join(readme))
 
     if not used:
         raise HTTPException(400, "这些音频都找不到了")
-    name = f"shengfang-{req.preset}-{time.strftime('%Y%m%d-%H%M%S')}.zip"
+    name = f"shengfang-{req.preset}{'-custom' if custom else ''}-{time.strftime('%Y%m%d-%H%M%S')}.zip"
     return Response(buf.getvalue(), media_type="application/zip",
                     headers={"Content-Disposition": f'attachment; filename="{name}"',
                              # HTTP 头只能装 latin-1，报告里有中文，所以先百分号编码；
@@ -2941,7 +3093,7 @@ def _align_take(file: str, line_id: str, lang: str, take: dict, text: str):
 
 class ScriptExportRequest(BaseModel):
     preset: str = "ue5"
-    lufs: float | None = -16.0
+    lufs: float | None = Field(-16.0, ge=-40.0, le=0.0)
     peak: float = Field(-1.0, ge=-12.0, le=0.0)
     trim: bool = True
     fade_in: float = Field(0.0, ge=0.0, le=5000.0)
@@ -2950,6 +3102,7 @@ class ScriptExportRequest(BaseModel):
     by_lang: bool = True            # ja/1a64a5.wav
     langs: list[str] = []           # 导出哪几种语言；不填 = 全部
     subtitles: bool = False         # 每句再出 srt / vtt / 时间表 json（v0.3）
+    ui_lang: str = "zh"             # zip 里的说明文件用哪种语言写
 
 
 @app.post("/api/script/{name}/export")
@@ -2961,7 +3114,13 @@ def export_script(name: str, req: ScriptExportRequest):
         raise HTTPException(400, f"不认识的预设：{req.preset}")
     rate, bits, mono = pre["rate"], pre["bits"], pre["mono"]
     lufs = req.lufs if req.preset != "raw" else None
-    langs = [x for x in (slib.lang_code(c) for c in req.langs) if x in lib["languages"]] or lib["languages"]
+    if req.preset == "raw":                   # 原样：首尾静音、淡入淡出也不动
+        req = req.model_copy(update={"trim": False, "fade_in": 0.0, "fade_out": 0.0})
+    want = [slib.lang_code(c) or c for c in req.langs]
+    bad = [c for c in want if c not in lib["languages"]]
+    if bad:                                   # 拼错（jp）或台词库没有的语言：报出来，别悄悄导出全部
+        raise HTTPException(400, f"这个台词库没有 {'、'.join(bad)}。有的是：{'、'.join(lib['languages'])}")
+    langs = want or lib["languages"]
     multi = len(langs) > 1
     align_installed = bool(req.subtitles and worker_installed("align"))
     align_ok = align_installed
@@ -3029,19 +3188,21 @@ def export_script(name: str, req: ScriptExportRequest):
                     "speech_start", "speech_end"])
         w.writerows(rows)
         z.writestr("manifest.csv", "﻿" + mbuf.getvalue())
-        note = [f"声坊台词库导出：{lib.get('name')}（{pre['label']}）", "", pre["note"], "",
-                f"共 {len(used)} 个音频。文件名就是台词 ID。", ""]
+        ul = note_lang(req.ui_lang)
+        note = [f"{nt(ul, '声坊台词库导出：')}{lib.get('name')} ({nt(ul, pre['label'])})", "", nt(ul, pre["note"]), "",
+                nt(ul, "共 {n} 个音频。文件名就是台词 ID。", n=len(used)), ""]
         if skipped:
-            note += ["没有导出的句子：", *("  " + s for s in skipped)]
+            note += [nt(ul, "没有导出的句子："), *("  " + nt_reason(ul, s) for s in skipped)]
         if suspect:
-            note += ["", "这些句子导出了，但听写校对标了「可能念错」，建议再听一下：", *("  " + s for s in suspect)]
+            note += ["", nt(ul, "这些句子导出了，但听写校对标了「可能念错」，建议再听一下："),
+                     *("  " + nt_reason(ul, s) for s in suspect)]
         if req.subtitles:
-            note += ["", "每句旁边有同名的 .srt、.vtt（字幕）和 .json（时间表：逐字时间和口型 A I U E O N）。"]
+            note += ["", nt(ul, "每句旁边有同名的 .srt、.vtt（字幕）和 .json（时间表：逐字时间和口型 A I U E O N）。")]
             if not align_installed:
-                note += ["没装「对齐与校对」组件，字幕是整句一条，时间表里没有逐字时间和口型。"]
+                note += [nt(ul, "没装「对齐与校对」组件，字幕是整句一条，时间表里没有逐字时间和口型。")]
             if align_fail:
-                note += ["这些句子没对齐上，退回整句字幕：", *("  " + s for s in align_fail)]
-        z.writestr("导出说明.txt", "\n".join(note))
+                note += [nt(ul, "这些句子没对齐上，退回整句字幕："), *("  " + s for s in align_fail)]
+        z.writestr(NOTE_FILE[ul], "\n".join(note))
     fname = f"shengfang-{export_name(lib['file'], 'script')}-{req.preset}.zip"
     return Response(buf.getvalue(), media_type="application/zip",
                     headers={"Content-Disposition": f"attachment; filename*=UTF-8''{urllib.parse.quote(fname)}",

@@ -308,6 +308,7 @@ dialog.drawer::backdrop{background:rgba(0,0,0,.45)}
 .st-track .st-label{position:sticky;left:0;z-index:3;display:inline-block;padding:0 8px;font-size:var(--fs-xs);color:var(--text-3);background:var(--c-surface);border-radius:0 0 4px 0}
 .st-clip{position:absolute;top:16px;height:24px;border-radius:4px;background:#2d3a52;border:1px solid #42546f;color:var(--text-1);font-size:var(--fs-xs);line-height:22px;white-space:nowrap;overflow:hidden;cursor:grab;user-select:none;padding:0}
 .st-clip.sel{border-color:var(--c-acc);background:#3b3522}
+.st-clip:focus-visible{outline:2px solid var(--c-acc);outline-offset:1px}
 .st-clip.sfx{background:#263b32;border-color:#3a5c4c}
 .st-clip.music{background:#352a44;border-color:#51416a}
 .st-wave{position:absolute;inset:1px auto 1px 0;pointer-events:none;opacity:.9}
@@ -550,7 +551,8 @@ dialog.drawer::backdrop{background:rgba(0,0,0,.45)}
           </div>
           <div class="row" id="stFilter" role="group" aria-label="按来源筛选">
             <button type="button" data-k="all" aria-pressed="true" class="tiny">全部</button>
-            <button type="button" data-k="tts" aria-pressed="false" class="tiny">语音</button>
+            <button type="button" data-k="tts" aria-pressed="false" class="tiny">试音</button>
+            <button type="button" data-k="line" aria-pressed="false" class="tiny">台词库</button>
           </div>
           <div id="stLib"></div>
         </div>
@@ -965,14 +967,14 @@ function trackFor(kind) { return kind === "sfx" ? "sfx" : (kind === "music" ? "m
 
 async function stageLib() {
   let items;
-  try { items = await api("/api/history"); } catch (e) { $("stMsg").textContent = e.message; return; }
+  try { items = await allClips(); } catch (e) { $("stMsg").textContent = e.message; return; }
   stage.lib = items;
   const box = $("stLib");
   box.textContent = "";
   if (!items.length) {
     const e = document.createElement("p");
     e.className = "note";
-    e.textContent = "还没有素材。先去「试音」或「台词库」做几条，做完会自动出现在这里。";
+    e.textContent = "还没有素材。先去「试音」做几条，或者在「台词库」里生成并选定版本，都会出现在这里。";
     box.append(e);
     return;
   }
@@ -988,7 +990,8 @@ async function stageLib() {
     b.className = "st-item";
     const k = document.createElement("span");
     k.className = "k";
-    k.textContent = ({ tts: "语音", sfx: "音效", music: "音乐", scene: "对白串", stage: "混音" }[i.kind] || i.kind) + " · " + (i.duration || 0) + "s  ";
+    k.textContent = ({ tts: "语音", sfx: "音效", music: "音乐", scene: "对白串", stage: "混音", line: "台词库" }[i.kind] || i.kind) + " · " + (+(i.duration || 0)).toFixed(1) + "s  ";
+    if (i.kind === "line") b.title = i.script + " · " + i.line_id + "（" + i.lang + "）";
     b.append(k, el("span", { translate: false, textContent: [...(i.text || "")].length > 40 ? [...i.text].slice(0, 39).join("") + "…" : (i.text || i.file) }));
     b.onclick = () => stageAdd(i);
     box.append(b);
@@ -1058,7 +1061,13 @@ function stageRender() {
       cap.textContent = c.name;
       el.append(cap);
       el.dataset.uid = c.uid;
-      el.title = c.name + "（" + c.dur + "s，拖动可改位置，上下拖可换轨）";
+      el.title = c.name + "（" + c.dur + "s，拖动可改位置）";
+      /* 键盘也能选：Tab 到片段就选中它，←→ 挪位置，Delete 删除，Esc 取消选中 */
+      el.tabIndex = 0;
+      el.setAttribute("role", "button");
+      el.setAttribute("aria-label", c.name + " · " + c.start + "s");
+      el.setAttribute("aria-pressed", String(stage.sel === c.uid));
+      el.onfocus = () => { if (stage.sel !== c.uid) { stage.sel = c.uid; stage.focusClip = c.uid; stageRender(); } };
       el.onpointerdown = (ev) => clipDrag(ev, c, el);
       row.append(el);
       drawWave(c, el);
@@ -1069,6 +1078,10 @@ function stageRender() {
   stageInspect();
   stageTouch();
   railHint();
+  if (stage.focusClip != null) {               // 重画换掉了元素：把焦点放回刚才那段
+    const f = clipEl(stage.focusClip); stage.focusClip = null;
+    if (f) f.focus({ preventScroll: true });
+  }
   $("stIntro").hidden = stage.clips.length > 0;   /* 开工之后把说明收起来，纵向空间留给时间轴 */
 }
 
@@ -1076,6 +1089,10 @@ function stageHead() {
   const x = stageClock() * stage.px;
   $("stHead").style.left = x + "px";
   $("stTime").textContent = fmtTime(stageClock());
+  const r = $("stRuler");                       // 读屏：播放位置是个滑块，值要跟着变
+  r.setAttribute("aria-valuenow", stageClock().toFixed(1));
+  r.setAttribute("aria-valuetext", fmtTime(stageClock()));
+  r.setAttribute("aria-valuemax", Math.max(stageEnd(), stage.video ? vid().duration || 0 : 0).toFixed(1));
 }
 
 function clipDrag(ev, c, el) {
@@ -1093,7 +1110,7 @@ function clipDrag(ev, c, el) {
       const b = r.getBoundingClientRect();
       return e.clientY >= b.top && e.clientY <= b.bottom;
     });
-    if (hit && hit.dataset.track !== c.track) {
+    if (hit && hit.dataset.track !== c.track && hit.dataset.track === "voice") {   // 音效、音乐轨还没开放
       c.track = hit.dataset.track;
       el.className = "st-clip " + c.track + " sel";
       hit.append(el);
@@ -1509,17 +1526,18 @@ document.addEventListener("keydown", (e) => {
   const c = stage.clips.find((x) => x.uid === stage.sel);
   if (e.code === "Space") { e.preventDefault(); stagePlay(); }
   else if (e.key === "Home") { e.preventDefault(); stageSeek(0); }
-  else if ((e.key === "Delete" || e.key === "Backspace") && c) {
+  else if ((e.key === "Delete" || e.key === "Backspace") && c && (e.target.classList.contains("st-clip") || e.target === document.body)) {
     e.preventDefault();
     stage.clips = stage.clips.filter((x) => x.uid !== c.uid);
     stage.sel = null; stageRender();
-  } else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && !c && e.target.id === "stRuler") {
+  } else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && e.target.id === "stRuler") {
     e.preventDefault();                       // 时间尺：左右键移动播放头
     stageSeek(Math.max(0, stageClock() + (e.key === "ArrowLeft" ? -1 : 1) * (e.shiftKey ? 5 : 0.5)));
-  } else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && c) {
-    e.preventDefault();
+  } else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && c && e.target.classList.contains("st-clip")) {
+    e.preventDefault();                       // 焦点在片段上：左右键挪片段（在时间尺上则是挪播放头）
     const d = (e.key === "ArrowLeft" ? -1 : 1) * (e.shiftKey ? 1 : 0.1);
     c.start = Math.max(0, Math.round((c.start + d) * 10) / 10);
+    stage.focusClip = c.uid;
     stageRender();
   }
 });
@@ -1545,6 +1563,20 @@ function exApply(key) {
   $("exMono").checked = !!p.mono;
   $("exNorm").checked = p.lufs !== null;
   if (p.lufs !== null) $("exLufs").value = String(p.lufs);
+  /* 预设管全部参数：峰值、淡入淡出、掐静音也一起复位（「原样」就是全都不动） */
+  $("exPeak").value = String(p.peak ?? -1);
+  $("exFadeIn").value = String(p.fade_in ?? 0);
+  $("exFadeOut").value = String(p.fade_out ?? 10);
+  $("exTrim").checked = p.trim ?? true;
+  ex.custom = false;
+  exSync();
+}
+
+/* 手动改了任何一项：预设按钮不再亮着，标成「手动改过」，免得以为还是 UE5 的规格 */
+function exTouch() {
+  ex.custom = true;
+  for (const b of $("exPresets").children) b.setAttribute("aria-pressed", "false");
+  $("exNote").textContent = "参数手动改过了：导出的文件和说明都按现在的设置。";
   exSync();
 }
 
@@ -1566,7 +1598,7 @@ function exSync() {
   };
   let out = $("exPattern").value.replace(/\{(\w+)\}/g, (m, k) =>
     Object.prototype.hasOwnProperty.call(f, k) ? f[k] : m);
-  const bad = out.match(/\{\w+\}/g);
+  const bad = out.match(/\{[^{}]*\}?|\}/g);          // {index:>5}、{ }、落单的括号也算认不出
   out = exSafe(out).replace(/^[_-]+|[_-]+$/g, "");
   $("exPreview").textContent = (out || "voice") + ".wav" + (bad ? "   ← " + bad.join("、") + " 认不出来" : "");
   $("exPreview").style.color = bad ? "var(--warn, #d66)" : "";
@@ -1576,8 +1608,9 @@ function exSync() {
   $("exGo").disabled = !n;
 }
 
+/* 和后端 export_name 同一套规则（字母、数字含假名谚文汉字、_ . - 以外都换成 _）：预览看到的就是 zip 里的名字 */
 function exSafe(s) {
-  return String(s || "").replace(/[\\/:*?"<>|]/g, "-").replace(/\s+/g, "_").slice(0, 60);
+  return String(s || "").trim().replace(/[^\p{L}\p{N}\p{M}_.\-]/gu, "_").replace(/^[._]+|[._]+$/g, "").slice(0, 60);
 }
 
 async function exInit() {
@@ -1597,18 +1630,25 @@ async function exInit() {
       b.onclick = () => exApply(k);
       return b;
     }));
-    for (const id of ["exLufs", "exPeak", "exFadeIn", "exFadeOut", "exPattern", "exNorm"]) {
-      $(id).addEventListener("input", exSync);
+    for (const id of ["exLufs", "exPeak", "exFadeIn", "exFadeOut", "exNorm", "exTrim", "exMono"]) {
+      $(id).addEventListener("input", exTouch);
     }
+    $("exPattern").addEventListener("input", exSync);
     exApply("ue5");
   }
   await exLoad();
 }
 
+/* 试音的记录 + 台词库里选定的版本：对轨和导出片段都从这里挑 */
+async function allClips() {
+  const [hist, lines] = await Promise.all([api("/api/history"), api("/api/script-takes").catch(() => [])]);
+  return [...hist, ...lines];
+}
+
 async function exLoad() {
   let items = [];
   try {
-    items = await api("/api/history");
+    items = await allClips();
   } catch (e) {
     $("exMsg").textContent = e.message;
     return;
@@ -1622,7 +1662,7 @@ async function exLoad() {
 function exRender() {
   if (!ex.items.length) {
     $("exList").replaceChildren(el("p", { className: "empty",
-      textContent: "还没有音频。先去「试音」生成一些（台词库的音频在台词库里用「导出…」打包）。" }));
+      textContent: "还没有音频。先去「试音」生成一些，或者在「台词库」里生成并选定版本。" }));
     exSync();
     return;
   }
@@ -1633,12 +1673,12 @@ function exRender() {
       exSync();
     };
     const who = i.character ? i.character + " · " : "";
-    const secs = i.duration ? " · " + i.duration + "s" : "";
+    const secs = i.duration ? " · " + (+i.duration).toFixed(1) + "s" : "";
     const row = el("label", { className: "row",
-      style: "gap:8px;align-items:center;padding:3px 4px;border-radius:6px;cursor:pointer" },
+      style: "gap:8px;align-items:center;padding:4px;border-radius:4px;cursor:pointer" },
       cb,
-      el("span", { style: "flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap",
-        textContent: who + (i.text || i.file) }),
+      el("span", { style: "flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap", translate: false,
+        title: i.kind === "line" ? i.script + " · " + i.line_id : "", textContent: who + (i.text || i.file) }),
       el("span", { className: "muted", style: "flex:none;font-size:12px",
         textContent: (i.lang || "") + secs }));
     return row;
@@ -1649,8 +1689,8 @@ function exRender() {
 $("exAll").onclick = () => { ex.picked = new Set(ex.items.map((i) => i.id)); exRender(); };
 $("exNone").onclick = () => { ex.picked.clear(); exRender(); };
 $("exReload").onclick = () => exLoad();
-$("exRate").onchange = exSync;
-$("exBits").onchange = exSync;
+$("exRate").onchange = exTouch;
+$("exBits").onchange = exTouch;
 
 $("exGo").onclick = async () => {
   const picked = ex.items.filter((i) => ex.picked.has(i.id));
@@ -1667,7 +1707,9 @@ $("exGo").onclick = async () => {
     peak: +$("exPeak").value,
     fade_in: +$("exFadeIn").value, fade_out: +$("exFadeOut").value,
     trim: $("exTrim").checked,
+    lufs: $("exNorm").checked ? +$("exLufs").value : null, peak: +$("exPeak").value,   // 以前没发，手动设的响度不生效
     pattern: $("exPattern").value,
+    ui_lang: window.SF_I18N ? SF_I18N.current() : "zh",      // zip 里的说明按界面语言写
   };
   try {
     const r = await fetch("/api/export", { method: "POST",
@@ -1679,11 +1721,12 @@ $("exGo").onclick = async () => {
       return;
     }
     const blob = await r.blob();
-    const a = el("a", { href: URL.createObjectURL(blob),
-      download: "shengfang-" + ex.preset + ".zip" });
+    /* 用服务器给的名字（带时间，标了手动改过）：多次导出不会互相覆盖 */
+    const cd = r.headers.get("Content-Disposition") || "";
+    const fname = (cd.match(/filename="([^"]+)"/) || [])[1] || "shengfang-" + ex.preset + ".zip";
+    const a = el("a", { href: URL.createObjectURL(blob), download: fname });
     document.body.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 30000);
-    $("exMsg").textContent = "导出好了，共 " + picked.length + " 个文件。";
 
     // 每个文件做了什么，摊开给你看，别让它变成黑箱
     let rep = null;
@@ -1692,6 +1735,8 @@ $("exGo").onclick = async () => {
       // 头是百分号编码的（HTTP 头只能装 latin-1，报告里有中文）
       rep = raw ? JSON.parse(decodeURIComponent(raw)) : null;
     } catch (e) { rep = null; }
+    const made = Array.isArray(rep) ? rep.filter((x) => x["导出为"]).length : picked.length;
+    $("exMsg").textContent = "导出好了，共 " + made + " 个文件。" + (made < picked.length ? "有 " + (picked.length - made) + " 个找不到，跳过了。" : "");
     if (Array.isArray(rep)) {
       $("exReport").replaceChildren(...rep.map((x) => el("p", { className: "note",
         style: "margin:0",
@@ -2509,7 +2554,7 @@ async function slExportRun() {
     const r = await fetch("/api/script/" + encodeURIComponent(sl.file) + "/export", { method: "POST",
       headers: { ...SF_HEADERS, "Content-Type": "application/json" },
       body: JSON.stringify({ preset: $("slPreset").value, langs: $("slExportLang").value ? [$("slExportLang").value] : [],
-        subtitles: $("slSubs").checked }) });
+        subtitles: $("slSubs").checked, ui_lang: window.SF_I18N ? SF_I18N.current() : "zh" }) });
     if (!r.ok) { const d = await r.json(); throw new Error(d.detail || "导出失败"); }
     let rep = {};
     try { rep = JSON.parse(decodeURIComponent(r.headers.get("X-Export-Report") || "%7B%7D")); } catch (e) { /* 报告坏了也照样下载 */ }
