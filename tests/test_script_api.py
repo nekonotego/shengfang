@@ -293,12 +293,12 @@ def test_multilang_library_identity_generate_and_export(env, monkeypatch):
     assert app.find_clone("ref:" + ident)["engine"] == "irodori"
     assert calls[-1].lang == "ja-irodori" and calls[-1].voice == "cap:f_calm30"
     lib = r.json()["script"]
-    assert lib["cast"]["アンナ"]["identity"] == ident and lib["cast"]["アンナ"]["engines"]["en"] == "en-qwen"
+    assert lib["cast"]["アンナ"]["identity"] == ident and lib["cast"]["アンナ"]["engines"]["en"] == "en-chatterbox"
     n = len(calls)
     assert c.post("/api/script/loc/generate", headers=H, json={}).status_code == 200
     wait_job(c, "loc")
     assert len(calls) == n + 1                        # 只有 anna_001 有英文
-    assert calls[-1].lang == "en-qwen" and calls[-1].voice == "ref:" + ident
+    assert calls[-1].lang == "en-chatterbox" and calls[-1].voice == "ref:" + ident
     lib = c.get("/api/script/loc").json()
     assert lib["counts_by_lang"]["en"]["picked"] == 1 and lib["counts_by_lang"]["ja"]["picked"] == 2
     # 只改英文：只有英文那句需重做
@@ -392,3 +392,12 @@ def test_pauses_generate_segments_and_join_with_silence(env, monkeypatch):
     info = sf.info(str(app.OUT / take["file"]))
     assert abs(info.duration - 2.5) < 0.05
     assert not (app.OUT / ("long-1-%d.wav" % calls[0].seed)).exists()  # 分段的中间文件删掉了
+
+
+def test_xlang_default_falls_back_to_an_installed_engine(env, monkeypatch):
+    app, c, calls = env
+    monkeypatch.setattr(app, "worker_status", lambda e: {"installed": e == "qwen"})
+    assert app.xlang_default("en") == "en-qwen"            # Chatterbox 没装，退到 Qwen3
+    assert app.xlang_default("zh") == "zh-qwen"
+    monkeypatch.setattr(app, "worker_status", lambda e: {"installed": e in ("chatterbox", "qwen")})
+    assert app.xlang_default("en") == "en-chatterbox"

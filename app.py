@@ -2022,9 +2022,22 @@ def save_script(lib: dict) -> None:
     write_json(f, lib)
 
 
-# 其他语言默认用哪个引擎克隆身份音频（v0.3）。等实测结果再定，见 tests/pc_crosslingual.py。
-XLANG_DEFAULT = {"ja": "ja-irodori", "en": "en-qwen", "zh": "zh-qwen", "ko": "ko-qwen",
-                 "fr": "fr-qwen", "es": "es-qwen", "it": "it-qwen"}
+# 其他语言用哪个引擎克隆身份音频（v0.3），按顺序取第一个装好了的。
+# 2026-12-12 实测（tests/pc_crosslingual.py，4 个日语源声音 × 各引擎念日英中，说话人向量比较）：
+#   日语 Irodori 0.86（认对 7/8）、Qwen3 0.83（8/8）；
+#   英语 Chatterbox 0.84（8/8，最低 0.79）、Qwen3 0.82（7/8，有一句只有 0.56）；
+#   中文 Qwen3 0.86（8/8，和别人差 0.17）、CosyVoice 0.87（8/8，但和别人只差 0.12，大家都更像）。
+XLANG_CANDIDATES = {"ja": ["ja-irodori", "ja-qwen"], "en": ["en-chatterbox", "en-qwen"],
+                    "zh": ["zh-qwen", "zh-cosyvoice"], "ko": ["ko-qwen"], "fr": ["fr-qwen"],
+                    "es": ["es-qwen"], "it": ["it-qwen"]}
+
+
+def xlang_default(lang: str) -> str:
+    cands = [t for t in XLANG_CANDIDATES.get(lang, []) if t in ENGINE_LANGS]
+    for t in cands:
+        if worker_status(ENGINE_LANGS[t][0]).get("installed"):
+            return t
+    return cands[0] if cands else ""
 
 
 def identity_of(lib: dict, speaker: str) -> str:
@@ -2041,7 +2054,7 @@ def identity_of(lib: dict, speaker: str) -> str:
 def xlang_engine(lib: dict, speaker: str, lang: str) -> str:
     """这个角色在某种（非原文）语言里用哪个引擎：角色自己选的，否则默认值。"""
     entry = (lib.get("cast") or {}).get(speaker) or {}
-    tag = ((entry.get("langs") or {}).get(lang) or {}).get("lang") or XLANG_DEFAULT.get(lang, "")
+    tag = ((entry.get("langs") or {}).get(lang) or {}).get("lang") or xlang_default(lang)
     return tag if tag in ENGINE_LANGS and slib.lang_code(tag) == lang else ""
 
 
