@@ -1693,6 +1693,26 @@ def delete_project(name: str):
     return {"ok": True}
 
 
+FONTS = ROOT / "assets" / "fonts"
+
+
+@app.get("/fonts/{name}")
+def font_file(name: str):
+    """界面字体（IBM Plex，SIL OFL 1.1）。只认这个文件夹里的 .woff2，名字里不能带路径。"""
+    f = FONTS / name
+    if not re.fullmatch(r"[a-z0-9-]+\.woff2", name) or not f.is_file():
+        raise HTTPException(404, "没有这个字体")
+    return FileResponse(f, media_type="font/woff2", headers={"Cache-Control": "max-age=31536000"})
+
+
+@app.get("/favicon.ico")
+def favicon():
+    f = ROOT / "assets" / "shengfang.ico"
+    if not f.is_file():
+        raise HTTPException(404, "没有图标")
+    return FileResponse(f, media_type="image/x-icon")
+
+
 @app.get("/i18n.js")
 def i18n_js():
     """界面语言包。单独一个文件，不塞进 index.html——词典三十多 KB，
