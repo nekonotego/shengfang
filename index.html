@@ -1938,6 +1938,7 @@ async function slPollJob() {
   if (running) {
     sl.sawRunning = true;
     $("slMsg").textContent = j.phase === "听写校对" ? "听写校对：" + j.current
+      : !j.total ? (j.phase || "听写校对中")
       : (j.phase || "生成中") + "：" + j.done + " / " + j.total + (j.current ? "（" + j.current + "）" : "");
     sl.timer = setTimeout(slPollJob, 1000);
   } else if (sl.sawRunning) {          // 只报这次看着跑完的任务；打开页面时早已结束的不再报一遍

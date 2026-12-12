@@ -71,7 +71,7 @@ def cues(text: str, units: list | None, bounds: tuple) -> list:
     for part in parts:
         bare = re.sub(r"\s+", "", part)
         got, taken = "", []
-        while ui < len(units) and len(re.sub(r"\s+", "", got)) < len(_strip_punct(bare)):
+        while ui < len(units) and len(_strip_punct(got)) < len(_strip_punct(bare)):
             got += units[ui]["text"]
             taken.append(units[ui])
             ui += 1
@@ -90,12 +90,22 @@ def _strip_punct(s: str) -> str:
     return "".join(ch for ch in s if ch not in PUNCT and not ch.isspace() and ch not in "「」『』\"'“”‘’（）()")
 
 
+def _one_block(t: str) -> str:
+    """空行会让 srt / vtt 提前结束这一条：台词里的换行只留单个。"""
+    return re.sub(r"\n\s*\n+", "\n", t.replace("\r", "")).strip()
+
+
 def to_srt(items: list) -> str:
-    return "".join(f"{i}\n{_ts(s, ',')} --> {_ts(e, ',')}\n{t}\n\n" for i, (s, e, t) in enumerate(items, 1))
+    return "".join(f"{i}\n{_ts(s, ',')} --> {_ts(e, ',')}\n{_one_block(t)}\n\n" for i, (s, e, t) in enumerate(items, 1))
+
+
+def _vtt_text(t: str) -> str:
+    # VTT 的正文里 & 和 < 是标记，--> 会被当成时间行
+    return t.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
 def to_vtt(items: list) -> str:
-    return "WEBVTT\n\n" + "".join(f"{_ts(s, '.')} --> {_ts(e, '.')}\n{t}\n\n" for s, e, t in items)
+    return "WEBVTT\n\n" + "".join(f"{_ts(s, '.')} --> {_ts(e, '.')}\n{_vtt_text(_one_block(t))}\n\n" for s, e, t in items)
 
 
 # ---------------------------------------------------------------- 读音 → 元音

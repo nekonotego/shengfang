@@ -2156,9 +2156,9 @@ def annotate(lib: dict) -> dict:
             sus = [take_suspect(t, v["text"]) for t in v["takes"]]
             pk = v["pick"]
             # 「可能念错」：选中的那版被标了；还没选的话，所有版本都被标了
-            suspect = bool(sus) and (sus[pk] if pk is not None and pk < len(sus) else all(sus))
-            if suspect and st not in ("removed", "stale"):
-                suspects[L] += 1
+            suspect = (bool(sus) and st not in ("removed", "stale", "notext")   # 要重做 / 已删的不算
+                       and (sus[pk] if pk is not None and pk < len(sus) else all(sus)))
+            suspects[L] += suspect
             per[L] = {"text": v["text"], "takes": v["takes"], "pick": v["pick"], "status": st,
                       "assigned": fps.get((ln.get("speaker"), L)) is not None,
                       "suspect": suspect, "suspect_takes": sus}
@@ -2509,8 +2509,10 @@ def cancel_script_job(name: str):
     return dict(_job)
 
 
-def _wait_engine(engine: str) -> None:
-    """引擎没开就开，等到能用为止。第一次可能要下模型，所以等得久。"""
+def _wait_engine(engine: str, in_job: bool = True) -> None:
+    """引擎没开就开，等到能用为止。第一次可能要下模型，所以等得久。
+    in_job=False（导出、身份音频这种不在生成任务里的）：不看任务的「停止」，
+    否则上一次点过停止留下的标记会让这里一开始就放弃。"""
     st = worker_status(engine)
     if st["ready"]:
         return
@@ -2518,10 +2520,11 @@ def _wait_engine(engine: str) -> None:
         raise RuntimeError(st["error"])
     if not st["running"]:
         worker_start(engine)
-    _job["phase"] = f"正在加载 {WORKERS[engine]['title']}"
+    if in_job:
+        _job["phase"] = f"正在加载 {WORKERS[engine]['title']}"
     end = time.time() + 3600
     while time.time() < end:
-        if _job["cancel"]:
+        if in_job and _job["cancel"]:
             raise RuntimeError("已停止")
         st = worker_status(engine)
         if st["ready"]:
@@ -2739,12 +2742,15 @@ def _check_takes(file: str, items: list) -> None:
         if not text:
             continue
         try:
-            r = http_json(worker_url("align") + "/transcribe", {"file": fname, "lang": lang}, timeout=300)
+            r = http_json(worker_url("align") + "/transcribe", {"file": fname, "lang": lang, "text": text},
+                          timeout=900)
         except Exception as e:
             _job["failed"].append({"id": line_id, "lang": lang, "原因": f"听写失败：{e}"})
             continue
         heard = (r.get("text") or "").strip()
-        score = subs.check_score(text, heard, lang)
+        # 读音比对要 pyopenjtalk / pypinyin，它们装在组件自己的环境里，所以分数由组件算；
+        # 声坊主程序没装，自己算只能逐字比（同音字、假名和汉字会被当成念错）
+        score = r["score"] if isinstance(r.get("score"), (int, float)) else subs.check_score(text, heard, lang)
         _job["checked"] += 1
         _job["suspect"] += score >= subs.MISREAD
         with _script_lock:
@@ -2764,7 +2770,7 @@ def _align_take(file: str, line_id: str, lang: str, take: dict, text: str):
         return cached["units"]
     if _job["running"]:
         raise RuntimeError("台词库正在生成，等它跑完再导出字幕时间")
-    _wait_engine("align")
+    _wait_engine("align", in_job=False)
     r = http_json(worker_url("align") + "/align", {"file": take["file"], "text": text, "lang": lang}, timeout=300)
     units = r.get("units") or []
     with _script_lock:
@@ -2802,8 +2808,9 @@ def export_script(name: str, req: ScriptExportRequest):
     lufs = req.lufs if req.preset != "raw" else None
     langs = [x for x in (slib.lang_code(c) for c in req.langs) if x in lib["languages"]] or lib["languages"]
     multi = len(langs) > 1
-    align_ok = req.subtitles and worker_status("align").get("installed")
-    align_fail = []
+    align_installed = bool(req.subtitles and worker_status("align").get("installed"))
+    align_ok = align_installed
+    align_fail, suspect = [], []
     buf = io.BytesIO()
     used, skipped, rows = {}, [], []
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
@@ -2816,6 +2823,8 @@ def export_script(name: str, req: ScriptExportRequest):
                 skipped.append(f"{tag}：{slib.STATUS_LABEL[per['status']]}")
                 continue
             take = per["takes"][per["pick"]]
+            if per.get("suspect"):
+                suspect.append(f"{tag}：听写出来是「{(take.get('check') or {}).get('heard', '')}」")
             p = out_path(take["file"])
             if not p:
                 skipped.append(f"{tag}：音频文件找不到了")
@@ -2842,6 +2851,8 @@ def export_script(name: str, req: ScriptExportRequest):
                         units = _align_take(lib["file"], ln["id"], L, take, said)
                     except Exception as e:           # 对齐失败不拖垮导出：这一句退回整句字幕
                         align_fail.append(f"{tag}：{e}")
+                        if not worker_status("align").get("ready"):
+                            align_ok = False         # 组件起不来：后面的句子别再每句等一遍
                 dur = len(audio) / sr
                 shifted = [{**u, "start": max(0.0, min(dur, u["start"] - pinfo.get("trim_start", 0.0))),
                             "end": max(0.0, min(dur, u["end"] - pinfo.get("trim_start", 0.0)))}
@@ -2867,9 +2878,11 @@ def export_script(name: str, req: ScriptExportRequest):
                 f"共 {len(used)} 句。文件名就是台词 ID。", ""]
         if skipped:
             note += ["没有导出的句子：", *("  " + s for s in skipped)]
+        if suspect:
+            note += ["", "这些句子导出了，但听写校对标了「可能念错」，建议再听一下：", *("  " + s for s in suspect)]
         if req.subtitles:
             note += ["", "每句旁边有同名的 .srt、.vtt（字幕）和 .json（时间表：逐字时间和口型 A I U E O N）。"]
-            if not align_ok:
+            if not align_installed:
                 note += ["没装「对齐与校对」组件，字幕是整句一条，时间表里没有逐字时间和口型。"]
             if align_fail:
                 note += ["这些句子没对齐上，退回整句字幕：", *("  " + s for s in align_fail)]
@@ -2979,7 +2992,7 @@ def make_identity(name: str, req: IdentityRequest):
     engine = ENGINE_LANGS[tag][0]
     text = IDENTITY_TEXT.get(slib.lang_code(tag), IDENTITY_TEXT["en"])
     try:
-        _wait_engine(engine)
+        _wait_engine(engine, in_job=False)
     except RuntimeError as e:
         raise HTTPException(409, str(e))
     item = generate_one(TTSRequest(

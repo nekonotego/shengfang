@@ -21,11 +21,11 @@ H = {"X-Shengfang": "1"}
 
 @pytest.fixture()
 def env(tmp_path, monkeypatch):
-    for f in ("app.py", "script_lib.py", "audio_post.py", "index.html", "i18n.js"):
+    for f in ("app.py", "script_lib.py", "audio_post.py", "subs.py", "index.html", "i18n.js"):
         shutil.copy(os.path.join(HERE, f), tmp_path / f)
     (tmp_path / "outputs").mkdir()
     monkeypatch.syspath_prepend(str(tmp_path))
-    for m in ("app", "script_lib", "audio_post"):
+    for m in ("app", "script_lib", "audio_post", "subs"):
         sys.modules.pop(m, None)
     app = importlib.import_module("app")
     calls = []
@@ -40,7 +40,8 @@ def env(tmp_path, monkeypatch):
         return {"file": name, "duration": 1.0, "seed": req.seed}
 
     monkeypatch.setattr(app, "generate_one", fake_generate)
-    monkeypatch.setattr(app, "_wait_engine", lambda engine: None)
+    app._real_wait_engine = app._wait_engine
+    monkeypatch.setattr(app, "_wait_engine", lambda engine, in_job=True: None)
     from fastapi.testclient import TestClient
     c = TestClient(app.app, base_url="http://127.0.0.1")
     return app, c, calls
@@ -456,7 +457,7 @@ def test_align_take_caches_on_the_take(env, monkeypatch):
     lib = c.get("/api/script/s").json()
     take = lib["lines"][0]["takes"][0]
     posts = []
-    monkeypatch.setattr(app, "_wait_engine", lambda e: None)
+    monkeypatch.setattr(app, "_wait_engine", lambda e, in_job=True: None)
     monkeypatch.setattr(app, "http_json", lambda url, data=None, timeout=5, method=None:
                         posts.append(url) or {"units": [{"text": "お", "start": 0.1, "end": 0.2}], "duration": 2.0})
     u1 = app._align_take("s", "anna_001", "ja", take, "おはよう。")
@@ -550,3 +551,74 @@ def test_pause_marks_stay_out_of_subtitles_and_alignment(env, monkeypatch):
                                           json={"preset": "ue5", "subtitles": True}).content))
     assert sent == ["眠いね。"] and "眠いね。" in z.read("ja/anna_001.srt").decode("utf-8")
     assert json.loads(z.read("ja/anna_001.json"))["text"] == "眠いね。"
+
+
+def test_stale_stop_flag_does_not_block_export_or_identity_engine_wait(env, monkeypatch):
+    app, c, calls = env
+    wait = app._real_wait_engine
+    seen = iter([{"ready": False, "installed": True, "running": False, "error": None}] +
+                [{"ready": True, "installed": True, "running": True, "error": None}] * 5)
+    monkeypatch.setattr(app, "worker_status", lambda e: next(seen))
+    monkeypatch.setattr(app, "worker_start", lambda e: None)
+    monkeypatch.setattr(app.time, "sleep", lambda s: None)
+    app._job.update(cancel=True, running=False, phase="已停止")
+    wait("align", in_job=False)                               # 上次点过停止：不该影响导出
+    assert app._job["phase"] == "已停止"
+    seen = iter([{"ready": False, "installed": True, "running": True, "error": None}] * 3)
+    monkeypatch.setattr(app, "worker_status", lambda e: next(seen))
+    with pytest.raises(RuntimeError):
+        wait("align")                                         # 生成任务里照样认停止
+    app._job.update(cancel=False)
+
+
+def test_listening_check_uses_the_components_reading_score(env, monkeypatch):
+    app, c, calls = env
+    _fake_long(app, monkeypatch, calls, seconds=1.0)
+    monkeypatch.setattr(app, "worker_status", lambda e: {"installed": True, "ready": True, "running": True})
+    sent = []
+    # 组件按读音比：汉字写法不同但读音一样，分数 0
+    monkeypatch.setattr(app, "http_json", lambda url, data=None, timeout=5, method=None:
+                        sent.append(data) or {"text": "きょうははやいね", "score": 0.0})
+    c.post("/api/script/s/import", headers={**H, "X-Lang": "ja-irodori"}, content="Anna: 今日は早いね。".encode())
+    c.post("/api/script", headers=H, json={"file": "s", "cast": {"Anna": {"voice": "cap:f_calm30", "lang": "ja-irodori"}}})
+    c.post("/api/script/s/generate", headers=H, json={})
+    assert wait_job(c, "s")["suspect"] == 0
+    assert sent[0]["text"] == "今日は早いね。" and sent[0]["lang"] == "ja"
+    assert c.get("/api/script/s").json()["lines"][0]["suspect"] is False
+
+
+def test_stale_lines_are_not_counted_as_misread(env, monkeypatch):
+    app, c, calls = env
+    _fake_long(app, monkeypatch, calls, seconds=1.0)
+    _fake_asr(app, monkeypatch, lambda t: "ぜんぜんちがう")
+    c.post("/api/script/s/import", headers={**H, "X-Lang": "ja-irodori"}, content="Anna: おはよう。".encode())
+    c.post("/api/script", headers=H, json={"file": "s", "cast": {"Anna": {"voice": "cap:f_calm30", "lang": "ja-irodori"}}})
+    c.post("/api/script/s/generate", headers=H, json={})
+    wait_job(c, "s")
+    lib = c.get("/api/script/s").json()
+    assert lib["lines"][0]["suspect"] is True and lib["suspects"]["ja"] == 1
+    c.post("/api/script", headers=H, json={"file": "s", "cast": {"Anna": {"voice": "cap:f_bright20", "lang": "ja-irodori"}}})
+    lib = c.get("/api/script/s").json()                     # 换了音色：要重做，旧的「念错」不再算
+    assert lib["lines"][0]["status"] == "stale" and lib["lines"][0]["suspect"] is False and lib["suspects"]["ja"] == 0
+
+
+def test_export_notes_lines_flagged_as_misread_and_stops_waiting_for_a_dead_component(env, monkeypatch):
+    app, c, calls = env
+    _fake_long(app, monkeypatch, calls, seconds=1.0)
+    _fake_asr(app, monkeypatch, lambda t: "ぜんぜんちがう")
+    c.post("/api/script/s/import", headers={**H, "X-Lang": "ja-irodori"}, content="Anna: おはよう。\nAnna: やあ。".encode())
+    c.post("/api/script", headers=H, json={"file": "s", "cast": {"Anna": {"voice": "cap:f_calm30", "lang": "ja-irodori"}}})
+    c.post("/api/script/s/generate", headers=H, json={})
+    wait_job(c, "s")
+    tries = []
+
+    def broken(*a):
+        tries.append(a)
+        raise RuntimeError("组件起不来")
+    monkeypatch.setattr(app, "_align_take", broken)
+    monkeypatch.setattr(app, "worker_status", lambda e: {"installed": True, "ready": False, "running": False})
+    z = zipfile.ZipFile(io.BytesIO(c.post("/api/script/s/export", headers=H,
+                                          json={"preset": "ue5", "subtitles": True}).content))
+    note = z.read("导出说明.txt").decode("utf-8")
+    assert len(tries) == 1 and "ja/anna_002.srt" in z.namelist()
+    assert "可能念错" in note and "「ぜんぜんちがう」" in note and "没装" not in note and "没对齐上" in note

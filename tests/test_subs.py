@@ -73,3 +73,19 @@ def test_check_score_japanese_kanji_vs_kana():
     pytest.importorskip("pyopenjtalk")
     assert subs.check_score("今日は早いね。", "きょうははやいね", "ja") == 0.0
     assert subs.check_score("今日は早いね。", "今日は早いね今日は早いね", "ja") >= 0.9   # 念了两遍
+
+
+def test_cues_with_apostrophes_keep_words_in_their_sentence():
+    text = "I'm here. You're late, aren't you? Let's go."
+    words = ["I'm", "here", "You're", "late", "aren't", "you", "Let's", "go"]
+    units = [{"text": w, "start": i * 0.3, "end": i * 0.3 + 0.25} for i, w in enumerate(words)]
+    c = subs.cues(text, units, (0, 3))
+    assert [t for _, _, t in c] == ["I'm here.", "You're late, aren't you?", "Let's go."]
+    assert round(c[1][0], 3) == 0.6 and round(c[2][0], 3) == 1.8
+
+
+def test_subtitle_text_cannot_break_the_file():
+    items = [(0, 1, "a < b && c --> d"), (1, 2, "上\n\n下")]
+    vtt = subs.to_vtt(items)
+    assert "a &lt; b &amp;&amp; c --&gt; d" in vtt and "上\n下" in vtt
+    assert "1\n00:00:00,000 --> 00:00:01,000\na < b && c --> d\n\n2\n" in subs.to_srt(items)

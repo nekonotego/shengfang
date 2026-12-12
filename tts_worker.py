@@ -715,8 +715,7 @@ ALIGN_LANG = {"ja": "Japanese", "en": "English", "zh": "Chinese", "ko": "Korean"
 
 class Align:
     """Qwen3-ForcedAligner-0.6B：已知台词 + 音频 → 每个字（词）的起止时间。
-    Qwen3-ASR-0.6B：听写，用来校对生成的版本有没有念错。两个都是 Apache 2.0。
-    听写模型第一次用到时才加载，只导出字幕的人不用多占显存。"""
+    Qwen3-ASR-0.6B：听写，用来校对生成的版本有没有念错。两个都是 Apache 2.0。"""
 
     ALIGNER = "Qwen/Qwen3-ForcedAligner-0.6B"
     ASR = "Qwen/Qwen3-ASR-0.6B"
@@ -736,6 +735,15 @@ class Align:
         set_device(self.dev)
         self.aligner = Qwen3ForcedAligner.from_pretrained(self.ALIGNER, dtype=self._dtype(),
                                                           device_map=self.dev if self.dev != "cpu" else "cpu")
+        self._load_asr()            # 两个都在「加载」阶段下好、载好：第一次听写不会卡在下载上超时
+
+    def _load_asr(self):
+        if self.asr is None:
+            from qwen_asr import Qwen3ASRModel
+            # 台词最长 5000 字；token 上限给小了，长句的听写会被截断，被误判成念错
+            self.asr = Qwen3ASRModel.from_pretrained(self.ASR, dtype=self._dtype(),
+                                                     device_map=self.dev if self.dev != "cpu" else "cpu",
+                                                     max_new_tokens=6144)
 
     def align(self, path, text, lang):
         import soundfile as sf
@@ -754,11 +762,7 @@ class Align:
         return units, round(dur, 3)
 
     def transcribe(self, path, lang):
-        if self.asr is None:
-            from qwen_asr import Qwen3ASRModel
-            self.asr = Qwen3ASRModel.from_pretrained(self.ASR, dtype=self._dtype(),
-                                                     device_map=self.dev if self.dev != "cpu" else "cpu",
-                                                     max_new_tokens=256)
+        self._load_asr()
         res = self.asr.transcribe(audio=path, language=ALIGN_LANG.get(lang))
         r = res[0] if isinstance(res, (list, tuple)) else res
         return getattr(r, "text", str(r))
@@ -898,8 +902,18 @@ class Handler(BaseHTTPRequestHandler):
             t0 = time.time()
             with LOCK:
                 if self.path.rstrip("/") == "/transcribe":
-                    text = ENGINE.transcribe(path, lang)
-                    return self._send(200, {"text": text, "took": round(time.time() - t0, 2)})
+                    heard = ENGINE.transcribe(path, lang)
+                    out = {"text": heard, "took": round(time.time() - t0, 2)}
+                    want = str(req.get("text") or "").strip()
+                    if want:                                    # 读音比对的库装在这个环境里
+                        try:
+                            import subs
+                            out["score"] = subs.check_score(want, heard, lang)
+                        except Exception as e:
+                            print("校对分数算不出来：%s" % e, flush=True)
+                    return self._send(200, out)
+                if self.path.rstrip("/") != "/align":
+                    return self._send(404, {"error": "没有这个接口"})
                 text = str(req.get("text") or "").strip()
                 if not text:
                     return self._send(400, {"error": "文本不能为空"})
