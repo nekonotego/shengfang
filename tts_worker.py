@@ -482,12 +482,9 @@ class CosyVoice:
     # 所以拿它读韩语/法语时属于跨语言，必须走 cross_lingual。
     DEFAULT_REF_TEXT = "希望你以后能够做的比我还好呦。"
     DEFAULT_REF_LANG = "zh"
-    # cross-lingual 模式要在文本前面标语言。
-    # Fun-CosyVoice3 的 README 声明覆盖 9 种语言（中英日韩德西法意俄），
-    # 而它的 tokenizer 里这些标记全都在，所以之前只写 5 个是我漏了。
-    LANG_TAG = {"zh": "<|zh|>", "en": "<|en|>", "ja": "<|ja|>", "ko": "<|ko|>",
-                "de": "<|de|>", "es": "<|es|>", "fr": "<|fr|>", "it": "<|it|>",
-                "ru": "<|ru|>", "yue": "<|yue|>"}
+    # 注意：<|zh|> <|en|> 这种语言标记只有初代 CosyVoice 用。CosyVoice3 的官方示例里
+    # cross_lingual 只带 COSY_PREFIX，不标语言；标了它会把「zh」念出来
+    # （v0.3 听写校对实测：每句中文开头多出「ZH」「zh」「Zhi」）。
 
     def __init__(self):
         self.model = None
@@ -582,7 +579,6 @@ class CosyVoice:
             if not instruct.lower().startswith("you are a helpful assistant"):
                 instruct = "You are a helpful assistant. " + instruct
             instruct += "<|endofprompt|>"
-        tag = self.LANG_TAG.get((req.get("lang") or "zh").split("-")[0], "<|zh|>")
         pieces = []
         sr = getattr(self.model, "sample_rate", 24000)
         for chunk in split_sentences(req["text"], 300):
@@ -600,9 +596,8 @@ class CosyVoice:
                 gen = self.model.inference_zero_shot(
                     chunk, COSY_PREFIX + ref_text, ref, stream=False)
             else:
-                # 跨语言，或者不知道参考音频说了什么：标上语言走跨语种模式
-                gen = self.model.inference_cross_lingual(
-                    COSY_PREFIX + tag + chunk, ref, stream=False)
+                # 跨语言，或者不知道参考音频说了什么：走跨语种模式（CosyVoice3 不标语言）
+                gen = self.model.inference_cross_lingual(COSY_PREFIX + chunk, ref, stream=False)
             for j in gen:
                 a = j["tts_speech"]
                 a = a.detach().cpu().numpy() if hasattr(a, "detach") else np.asarray(a)
