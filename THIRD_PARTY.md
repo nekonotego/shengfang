@@ -18,6 +18,14 @@ use**; non-commercial weights are excluded even when they score better.
 | [AivisSpeech](https://aivis-project.com/) | 日语（需单独安装该应用） | 见其官网 | — |
 | [pywebview](https://pywebview.flowrl.com/) | 桌面窗口 | BSD-3-Clause | BSD-3-Clause |
 
+## 界面字体和设计规范 / UI fonts and design rules
+
+- 界面字体 IBM Plex Sans / IBM Plex Mono（只带拉丁字母部分，中日文用系统字体），放在 `assets/fonts/`，
+  许可证 SIL Open Font License 1.1，全文见 `assets/fonts/OFL.txt`。
+  UI fonts: IBM Plex Sans / Mono (Latin subset), SIL OFL 1.1, see `assets/fonts/OFL.txt`.
+- 配色、字号、间距按 [KumiUI](https://github.com/nekonotego/KumiUI)（MIT）的设计系统（nightdesk 配色），
+  并用它的页面检查做上线前检查。Colours, type scale and spacing follow KumiUI's design system (MIT).
+
 ## 为什么没有音效和音乐
 
 早期版本接过 Sony 的 Woosh（音效）和 ACE-Step（音乐），后来都移除了：
