@@ -259,8 +259,12 @@ class Mock:
 
     def synth(self, req):
         import numpy as np
-        t = np.arange(int(24000 * 0.6)) / 24000
-        return (0.3 * np.sin(2 * np.pi * 330 * t)).astype("float32"), 24000
+        # 时长跟着字数走（每字约 0.12 秒，至少 0.6 秒），身份音频、字幕这些按长度判断的功能才测得到
+        n = len(str(req.get("text", "")).strip())
+        dur = max(0.6, min(30.0, 0.12 * n))
+        t = np.arange(int(24000 * dur)) / 24000
+        a = 0.3 * np.sin(2 * np.pi * 330 * t) * (0.6 + 0.4 * np.sin(2 * np.pi * 3 * t))
+        return a.astype("float32"), 24000
 
 
 # ---------------- Qwen3-TTS ----------------
