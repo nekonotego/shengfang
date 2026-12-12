@@ -282,10 +282,11 @@ def test_multilang_library_identity_generate_and_export(env, monkeypatch):
     assert lib["counts_by_lang"]["en"]["notext"] == 1 and lib["counts_by_lang"]["ja"]["todo"] == 2
     c.post("/api/script", headers=H, json={"file": "loc", "cast": {"アンナ": {"voice": "cap:f_calm30",
                                                                             "lang": "ja-irodori"}}})
-    # 没有身份音频：原文以外的语言不能生成
-    r = c.post("/api/script/loc/generate", headers=H, json={})
+    # 没有身份音频：只点英文 → 拒绝；全部一起 → 原文照做，英文先跳过并说明
+    r = c.post("/api/script/loc/generate", headers=H, json={"langs": ["en"]})
     assert r.status_code == 400 and "身份音频" in r.json()["detail"]
-    assert c.post("/api/script/loc/generate", headers=H, json={"langs": ["ja"]}).status_code == 200
+    r = c.post("/api/script/loc/generate", headers=H, json={})
+    assert r.status_code == 200 and r.json()["total"] == 2 and "身份音频" in r.json()["held"]
     wait_job(c, "loc")
     # 身份音频：用原文的设置念身份句，存成克隆
     r = c.post("/api/script/loc/identity", headers=H, json={"speaker": "アンナ"})

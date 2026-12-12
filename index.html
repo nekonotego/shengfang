@@ -79,6 +79,7 @@ label,.label{display:block;font-size:var(--fs-xs);color:var(--text-3);margin-bot
 .muted{color:var(--text-3);font-size:var(--fs-xs)}
 .msg{color:var(--neg);min-height:0;font-size:var(--fs-sm)}
 .msg:empty{display:none}
+.msg.warn{color:var(--warn)}
 .note{padding:8px 12px;border-radius:var(--radius);background:var(--c-sec-tint);color:var(--text-2);font-size:var(--fs-xs);max-width:48em}
 .note.plain{background:none;padding:0}
 .empty{padding:24px;border:1px dashed var(--n-300);border-radius:var(--radius);color:var(--text-3);text-align:center}
@@ -90,13 +91,13 @@ details.box[open]>summary::before{transform:rotate(45deg)}
 .seg button{border:0;border-right:1px solid var(--n-200);border-radius:0;background:none;color:var(--text-2)}
 .seg button:last-child{border-right:0}
 .seg button[aria-pressed="true"]{background:var(--c-acc-weak);color:var(--text-accent)}
-.chip{height:28px;padding:0 12px;border-radius:999px;border:var(--hairline);background:none;color:var(--text-2);font-size:var(--fs-xs)}
+.chip{height:28px;padding:0 12px;border-radius:var(--radius);border:var(--hairline);background:none;color:var(--text-2);font-size:var(--fs-xs)}
 .chip b{font-family:var(--font-num);font-weight:500;color:var(--text-1)}
 .chip[aria-pressed="true"]{background:var(--c-sec);border-color:var(--n-400);color:var(--text-1)}
 .chip.warn{color:var(--warn);border-color:color-mix(in oklab,var(--warn) 45%,transparent)}
 .chip.warn b{color:var(--warn)}
 .chip.warn[aria-pressed="true"]{background:var(--warn-weak)}
-.badge{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 8px;border-radius:999px;font-size:var(--fs-xs);white-space:nowrap;background:var(--n-100);color:var(--text-2)}
+.badge{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 8px;border-radius:4px;font-size:var(--fs-xs);white-space:nowrap;background:var(--n-100);color:var(--text-2)}
 .badge.ok,.sl-st.picked{background:var(--pos-weak);color:var(--pos)}
 .badge.warn,.sl-st.stale{background:var(--warn-weak);color:var(--warn)}
 .badge.info,.sl-st.unpicked{background:var(--info-weak);color:var(--info)}
@@ -153,11 +154,11 @@ dialog.drawer::backdrop{background:rgba(0,0,0,.45)}
 .clip a{font-size:var(--fs-xs);margin-right:auto}
 
 /* ---- 台词库 ---- */
-.sl-pick{min-width:200px;font-weight:600}
+.sl-pick{min-width:200px;max-width:320px;font-weight:600;text-overflow:ellipsis}
 .menu{position:relative}
 .menu>summary{list-style:none;cursor:pointer;height:var(--ctl-h);width:var(--ctl-h);display:grid;place-items:center;border:1px solid var(--n-300);border-radius:var(--radius);color:var(--text-2)}
 .menu>summary::-webkit-details-marker{display:none}
-.menu-pop{position:absolute;top:36px;left:0;z-index:10;min-width:160px;padding:4px;background:var(--c-surface);border:var(--hairline);border-radius:var(--radius);
+.menu-pop{position:absolute;top:36px;right:0;z-index:10;min-width:160px;padding:4px;background:var(--c-surface);border:var(--hairline);border-radius:var(--radius);
   display:flex;flex-direction:column;box-shadow:0 8px 24px rgba(0,0,0,.35)}
 .menu-pop button{justify-content:flex-start;border:0;background:none}
 .menu-pop button:hover{background:var(--n-100)}
@@ -175,11 +176,12 @@ dialog.drawer::backdrop{background:rgba(0,0,0,.45)}
 .cast-top{display:flex;align-items:center;gap:8px}
 .cast-av{width:32px;height:32px;border-radius:50%;background:var(--c-sec);color:var(--text-1);display:grid;place-items:center;font-weight:600;flex:none}
 .cast-name{font-weight:600;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.cast-card select{flex:1;min-width:0}
+.cast-card select{min-width:0;height:var(--ctl-h)}
 .cast-card .row select{flex:1 1 140px}
 .cast-card input{width:96px}
-.lt-wrap{overflow-x:auto;border:var(--hairline);border-radius:var(--radius);background:var(--c-surface)}
-.lt{width:100%;border-collapse:separate;border-spacing:0}
+/* overflow:clip 不会变成滚动容器，表头的 sticky 才能跟着页面吸顶 */
+.lt-wrap{overflow:clip;border:var(--hairline);border-radius:var(--radius);background:var(--c-surface)}
+.lt{width:100%;border-collapse:separate;border-spacing:0;table-layout:fixed}
 .lt th{text-align:left;font-weight:500;font-size:var(--fs-xs);color:var(--text-2);background:var(--c-sec-tint);height:36px;padding:0 12px;border-bottom:var(--hairline);white-space:nowrap;position:sticky;top:0}
 .lt td{padding:8px 12px;border-bottom:1px solid var(--n-100);vertical-align:top}
 .lt tbody tr:last-child td{border-bottom:0}
@@ -187,9 +189,9 @@ dialog.drawer::backdrop{background:rgba(0,0,0,.45)}
 .lt tbody tr[data-sel] td{background:var(--c-acc-weak)}
 .lt tbody tr[data-sel] td:first-child{box-shadow:inset 2px 0 0 var(--c-acc)}
 .lt tr.removed td{opacity:.55}
-.lt .id{font-family:var(--font-num);font-size:var(--fs-xs);color:var(--text-3);white-space:nowrap}
-.lt .who{color:var(--text-accent);white-space:nowrap}
-.lt .txt{min-width:240px}
+.lt td button.ghost{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
+.lt .who{color:var(--text-accent);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lt .txt,.lt td.lang{overflow-wrap:anywhere}
 .lt .sub{font-size:var(--fs-xs);color:var(--text-3);margin-top:2px}
 .lt .sub.warn{color:var(--warn)}
 .takes{display:flex;gap:4px}
@@ -197,12 +199,23 @@ dialog.drawer::backdrop{background:rgba(0,0,0,.45)}
 .take.on{background:var(--c-acc);color:var(--c-acc-ink)}
 .take.sus{box-shadow:inset 0 0 0 1.5px var(--warn);color:var(--warn)}
 .take.on.sus{color:var(--c-acc-ink)}
-.lt td.lang{min-width:200px}
+.lt col.c-st{width:104px}.lt col.c-id{width:140px}.lt col.c-who{width:120px}.lt col.c-perf{width:104px}.lt col.c-takes{width:104px}
 .lt .dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:8px;background:var(--n-400);vertical-align:middle}
 .lt .dot.picked{background:var(--pos)}.lt .dot.unpicked{background:var(--info)}.lt .dot.stale{background:var(--warn)}
-.sl-st{display:inline-block;height:20px;padding:0 8px;border-radius:999px;font-size:var(--fs-xs);line-height:20px;background:var(--n-100);color:var(--text-2);white-space:nowrap}
+.sl-st{display:inline-block;height:20px;padding:0 8px;border-radius:4px;font-size:var(--fs-xs);line-height:20px;background:var(--n-100);color:var(--text-2);white-space:nowrap}
 .inspect{flex:1 1 340px;max-width:420px;min-width:0;position:sticky;top:16px;max-height:calc(100vh - 32px);overflow:auto;
   background:var(--c-surface);border:var(--hairline);border-radius:var(--radius);padding:16px;display:flex;flex-direction:column;gap:16px}
+/* 窄窗口：详情放不到右边，改成从右侧滑出的面板（点一行打开），否则会掉到几百行表格下面 */
+.insp-close{display:none}
+@media (max-width:1099px){
+  .inspect{position:fixed;top:0;right:0;bottom:0;z-index:30;width:min(420px,100vw);max-width:none;max-height:none;border-radius:0;
+    box-shadow:-8px 0 24px rgba(0,0,0,.35);transform:translateX(105%);transition:transform var(--dur-2) var(--ease)}
+  .inspect.open{transform:none}
+  .insp-close{display:inline-flex}
+}
+/* 试音页单栏时左栏不能吸顶，否则会盖住下面的文本框和生成按钮 */
+@media (max-width:900px){.vl-side{position:static;max-height:none}}
+
 .inspect:empty{display:none}
 .ins-head{display:flex;align-items:baseline;gap:8px}
 .ins-head .id{font-family:var(--font-num);font-size:var(--fs-md);font-weight:500}
@@ -247,11 +260,12 @@ dialog.drawer::backdrop{background:rgba(0,0,0,.45)}
 .char-chip .char-x:hover{color:var(--neg)}
 .composer{background:var(--c-surface);border:var(--hairline);border-radius:var(--radius);display:flex;flex-direction:column}
 .composer textarea{border:0;background:none;font-size:var(--fs-md);padding:16px;min-height:140px;outline:none}
+.composer:focus-within{outline:2px solid var(--c-acc);outline-offset:2px}
 .composer-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 12px;border-top:var(--hairline)}
 #emojis button{height:28px;font-size:var(--fs-xs)}
 .params{display:flex;flex-wrap:wrap;gap:16px 24px;align-items:flex-end}
 .params input[type=range]{width:180px}
-#mixList span,#clList span,#dict span{display:inline-flex;align-items:center;gap:4px;padding-left:12px;border:var(--hairline);border-radius:999px;font-size:var(--fs-xs)}
+#mixList span,#clList span,#dict span{display:inline-flex;align-items:center;gap:4px;padding-left:12px;border:var(--hairline);border-radius:var(--radius);font-size:var(--fs-xs)}
 #mixList button,#clList button,#dict button{height:28px;border:0;background:none;padding:0 8px}
 
 /* ---- 引擎 ---- */
@@ -262,7 +276,7 @@ dialog.drawer::backdrop{background:rgba(0,0,0,.45)}
 .engine-card>.note{grid-column:2;grid-row:1;background:none;padding:0;font-size:var(--fs-sm);color:var(--text-2)}
 .engine-card>.row:not(:first-child){grid-column:3;grid-row:1}
 .engine-card>.engine-log,.engine-card>p.note~p.note{grid-column:1/-1}
-.engine-badge{display:inline-flex;height:20px;padding:0 8px;border-radius:999px;font-size:var(--fs-xs);line-height:20px;background:var(--n-100);color:var(--text-2)}
+.engine-badge{display:inline-flex;height:20px;padding:0 8px;border-radius:4px;font-size:var(--fs-xs);line-height:20px;background:var(--n-100);color:var(--text-2)}
 .engine-badge.ok{background:var(--pos-weak);color:var(--pos)}
 .engine-badge.warn{background:var(--warn-weak);color:var(--warn)}
 .engine-log{max-height:180px;overflow:auto;white-space:pre-wrap;font:var(--fs-xs)/1.5 var(--font-num);background:var(--c-dom);padding:8px 12px;border-radius:var(--radius);margin:0}
@@ -352,7 +366,7 @@ dialog.drawer::backdrop{background:rgba(0,0,0,.45)}
       <button type="button" id="slStop" hidden>停止</button>
     </div>
     <div class="row" id="slNameRow" hidden>
-      <label for="slName" class="vh">台词库名字</label>
+      <label for="slName" id="slNameTitle">新建台词库：</label>
       <input id="slName" maxlength="60" placeholder="台词库名字" style="width:240px">
       <button type="button" id="slNameOk" class="primary">确定</button>
       <button type="button" id="slNameCancel" class="ghost">取消</button>
@@ -500,7 +514,7 @@ dialog.drawer::backdrop{background:rgba(0,0,0,.45)}
       <label for="stOpen" class="vh">打开工程</label>
       <select id="stOpen"><option value="">打开…</option></select>
       <button type="button" id="stNew" class="ghost">新建</button>
-      <span id="stSaved" class="muted"></span>
+      <span id="stSaved" class="muted" role="status"></span>
     </div>
     <div class="stage-top">
       <div class="stage-video">
@@ -511,7 +525,11 @@ dialog.drawer::backdrop{background:rgba(0,0,0,.45)}
           <p class="muted">没有视频也能用：当成纯音频的多轨来摆。</p>
         </div>
         <input type="file" id="stFile" accept="video/*" hidden aria-label="视频文件">
-        <p class="muted" id="stVideoName" hidden></p>
+        <div class="row" id="stVideoBar" hidden style="padding:8px 12px">
+          <span class="muted" id="stVideoName" role="status" style="flex:1"></span>
+          <button type="button" class="tiny" id="stVideoSwap">换视频</button>
+          <button type="button" class="tiny ghost" id="stVideoRemove">移除视频</button>
+        </div>
       </div>
       <div class="stage-side">
         <div class="stage-make">
@@ -522,7 +540,7 @@ dialog.drawer::backdrop{background:rgba(0,0,0,.45)}
           <textarea id="stText" rows="2" placeholder="说一句话，或描述一个声音"></textarea>
           <div class="row">
             <button type="button" id="stMake" class="primary">生成并放到时间轴</button>
-            <span id="stMakeMsg" class="muted" style="flex:1"></span>
+            <span id="stMakeMsg" class="muted" role="status" style="flex:1"></span>
           </div>
         </div>
         <div class="stage-lib">
@@ -656,7 +674,7 @@ dialog.drawer::backdrop{background:rgba(0,0,0,.45)}
     <div id="exReport" style="display:flex;flex-direction:column;gap:4px"></div>
   </div>
   <div class="drawer-foot">
-    <span class="muted" id="exCount"></span>
+    <span class="muted" id="exCount" role="status"></span>
     <span style="flex:1"></span>
     <button type="button" id="exGo" class="primary lg">导出并打包</button>
   </div>
@@ -672,9 +690,16 @@ const SAMPLES = {
   "ja-irodori": "えっと、今日はちょっと寒いね。帰りにコンビニ寄って、あったかいものでも買っていこうか。",
   "en-qwen": "Honestly, I wasn't sure it would work. But we tried it anyway, and, well, here we are.",
   "en-us": "Honestly, I wasn't sure it would work. But we tried it anyway, and, well, here we are.",
+  "en": "Honestly, I wasn't sure it would work. But we tried it anyway, and here we are.",
+  "zh": "说实话，我一开始也没想到能成。不过我们还是试了，结果就到了今天。",
+  "ko": "솔직히 될 거라고는 생각 못 했어. 그래도 해 봤고, 결국 여기까지 왔지.",
+  "fr": "Honnêtement, je ne pensais pas que ça marcherait. Mais on a essayé quand même, et nous voilà.",
+  "es": "Sinceramente, no pensaba que fuera a funcionar. Pero lo intentamos igual, y aquí estamos.",
+  "it": "Sinceramente non pensavo che avrebbe funzionato. Ma ci abbiamo provato lo stesso, ed eccoci qui.",
   "en-gb": "Honestly, I wasn't sure it would work. But we tried it anyway, and, well, here we are."
 };
 const $ = (id) => document.getElementById(id);
+const T = (s) => (window.SF_I18N && SF_I18N.t ? SF_I18N.t(s) : s);   // 对话框里的文字也要跟界面语言走
 const EMOJIS = [["🤭", "笑"], ["😮‍💨", "叹气"], ["⏸️", "停顿"], ["👂", "耳语"], ["🥺", "颤声"], ["😭", "哭腔"], ["😪", "犯困"], ["🫶", "温柔"]];
 const FIRST_RUN = { qwen: "第一次使用会从 Hugging Face 下载模型（每个约 4.5 GB）。建议用显卡，CPU 上会很慢。", irodori: "第一次使用会从 Hugging Face 下载模型。建议用显卡，CPU 上会很慢。", sfx: "第一次加载约 3.4 GB 的模型，可能要几分钟。", music: "第一次使用会下载约 10 GB 的模型，可能要十几分钟。" };
 const state = { langs: [], lang: null, voice: {}, busy: false, timer: null, sex: "all", kokoroVoices: [], loadStart: {}, clones: [], presets: {}, cat: {}, engTimer: null, tab: "stage", chars: [], char: "" };
@@ -695,8 +720,13 @@ const WORKER_ENGINES = ["qwen", "irodori", "chatterbox", "cosyvoice"];   // 跑�
 const isWorker = (l) => !!l && WORKER_ENGINES.includes(l.engine);
 async function api(url, method, body) {
   const r = await fetch(url, { method: method || "GET", headers: body ? { ...SF_HEADERS, "Content-Type": "application/json" } : SF_HEADERS, body: body ? JSON.stringify(body) : undefined });
-  const d = await r.json();
-  if (!r.ok) throw new Error(d.detail || "请求失败");
+  let d;
+  try { d = await r.json(); } catch (e) { throw new Error(r.ok ? "服务器回了看不懂的内容" : "服务器出错了（" + r.status + "），详情见 app_log.txt"); }
+  if (!r.ok) {
+    /* 422 的 detail 是一组字段错误：拼成看得懂的一句，别显示 [object Object] */
+    const det = Array.isArray(d.detail) ? "输入不对：" + d.detail.map((x) => (x.loc || []).slice(-1)[0] + " " + (x.msg || "")).join("；") : d.detail;
+    throw new Error(det || "请求失败");
+  }
   return d;
 }
 const cur = () => state.langs.find((x) => x.code === state.lang);
@@ -825,21 +855,42 @@ async function installEngine(key) {
    种子定了说话人就定了。任何一条听着满意的生成结果都能就地存成角色。 */
 
 function keepBtn(i) {
-  const b = el("button", { type: "button", textContent: "存成角色" });
+  const b = el("button", { type: "button", className: "tiny", textContent: "存成角色" });
   b.onclick = async () => {
-    const name = prompt("给这个声线起个名字（比如：梅、老师、旁白）", i.character || "");
+    const name = prompt(T("给这个声线起个名字（比如：梅、老师、旁白）"), i.character || "");
     if (!name) return;
     try {
+      /* 生成时用的整套设置都存下来：少存一项，「以后都是这个声音」就不成立 */
       await api("/api/characters", "POST", {
         name, lang: i.lang, voice: i.voice, seed: i.seed,
         instruct: i.instruct || "", speed: i.speed || 1,
+        pitch: i.pitch || 0, cfg_speaker: i.cfg_speaker ?? 5, cfg_caption: i.cfg_caption ?? 3,
         note: (i.text || "").slice(0, 20),
       });
       await loadChars();
+      b.textContent = "已存成角色「" + name + "」";        // 在记录抽屉里点的，页面上的提示会被挡住
+      b.disabled = true;
+      $("msg").className = "muted";
       $("msg").textContent = "角色「" + name + "」存好了。以后选它说话都是这个声音。";
-    } catch (e) { $("msg").textContent = e.message; }
+    } catch (e) { $("msg").className = "msg"; $("msg").textContent = e.message; alert(T(e.message)); }
   };
   return b;
+}
+
+/* 选中角色 = 把它的语言、声音、参数、描述都套到界面上：看到的就是会用的 */
+function applyChar(c) {
+  state.char = c ? c.id : "";
+  if (c) {
+    if (state.langs.some((l) => l.code === c.lang)) state.lang = c.lang;
+    state.voice[c.lang] = c.voice;
+    const set = (id, v, fmt) => { if (v === undefined || v === null) return; $(id).value = v; $(id).oninput && $(id).oninput(); };
+    set("speed", c.speed); set("pitch", c.pitch); set("cfgSpeaker", c.cfg_speaker); set("cfgCaption", c.cfg_caption);
+    $("instruct").value = c.instruct || "";
+    renderLangs(); renderVoices();
+    $("msg").className = "muted";
+    $("msg").textContent = "已套用角色「" + c.name + "」的语言、声音和参数。改声音或换语言就会取消角色。";
+  }
+  renderChars();
 }
 
 async function loadChars() {
@@ -858,17 +909,17 @@ function renderChars() {
   }
   const none = el("button", { type: "button", textContent: "不指定" });
   none.setAttribute("aria-pressed", String(!state.char));
-  none.onclick = () => { state.char = ""; renderChars(); };
+  none.onclick = () => applyChar(null);
   box.append(none);
   for (const c of state.chars) {
-    const b = el("button", { type: "button", textContent: c.name });
+    const b = el("button", { type: "button", textContent: c.name, translate: false });
     b.setAttribute("aria-pressed", String(state.char === c.id));
     b.title = (c.note ? c.note + " · " : "") + "种子 " + c.seed;
-    b.onclick = () => { state.char = state.char === c.id ? "" : c.id; renderChars(); };
+    b.onclick = () => applyChar(state.char === c.id ? null : c);
     const x = el("button", { type: "button", textContent: "×", className: "char-x", title: "删除角色" });
     x.onclick = async (ev) => {
       ev.stopPropagation();
-      if (!confirm("删除角色「" + c.name + "」？")) return;
+      if (!confirm(T("删除角色") + "「" + c.name + "」？")) return;
       await api("/api/characters/" + c.id, "DELETE");
       if (state.char === c.id) state.char = "";
       loadChars();
@@ -938,7 +989,7 @@ async function stageLib() {
     const k = document.createElement("span");
     k.className = "k";
     k.textContent = ({ tts: "语音", sfx: "音效", music: "音乐", scene: "对白串", stage: "混音" }[i.kind] || i.kind) + " · " + (i.duration || 0) + "s  ";
-    b.append(k, document.createTextNode((i.text || "").slice(0, 40) || i.file));
+    b.append(k, el("span", { translate: false, textContent: [...(i.text || "")].length > 40 ? [...i.text].slice(0, 39).join("") + "…" : (i.text || i.file) }));
     b.onclick = () => stageAdd(i);
     box.append(b);
   }
@@ -1003,6 +1054,7 @@ function stageRender() {
       el.append(wave);
       const cap = document.createElement("span");
       cap.className = "st-cap";
+      cap.translate = false;
       cap.textContent = c.name;
       el.append(cap);
       el.dataset.uid = c.uid;
@@ -1066,12 +1118,14 @@ function stageInspect() {
   if (!c) return;
   box.textContent = "";
   const name = document.createElement("strong");
+  name.translate = false;
   name.textContent = c.name;
   const at = document.createElement("label");
   at.textContent = "开始 ";
   const atIn = document.createElement("input");
   atIn.type = "number"; atIn.step = "0.1"; atIn.min = "0"; atIn.value = c.start; atIn.style.width = "80px";
-  atIn.oninput = () => { c.start = Math.max(0, +atIn.value || 0); stageRender(); };
+  atIn.setAttribute("aria-label", "开始时间（秒）");
+  atIn.onchange = () => { c.start = Math.max(0, +atIn.value || 0); stageRender(); stageTouch(); };   // 打完再提交：逐键重画会丢焦点
   at.append(atIn, document.createTextNode(" 秒"));
   const vol = document.createElement("label");
   vol.textContent = "音量 ";
@@ -1079,7 +1133,9 @@ function stageInspect() {
   volIn.type = "range"; volIn.min = "0"; volIn.max = "2"; volIn.step = "0.05"; volIn.value = c.gain; volIn.style.width = "120px";
   const volLab = document.createElement("span");
   volLab.textContent = Math.round(c.gain * 100) + "%";
+  volIn.setAttribute("aria-label", "音量");
   volIn.oninput = () => { c.gain = +volIn.value; volLab.textContent = Math.round(c.gain * 100) + "%"; };
+  volIn.onchange = stageTouch;
   vol.append(volIn, volLab);
   const here = document.createElement("button");
   here.type = "button"; here.textContent = "移到播放头";
@@ -1096,10 +1152,10 @@ function stopSources() {
   stage.srcs = [];
 }
 
-async function schedule() {
+async function schedule(from) {
   const ctx = audioCtx();
   await ctx.resume();
-  const now = stageClock();
+  const now = from === undefined ? stageClock() : from;
   stage.at0 = ctx.currentTime;
   stage.t0 = now;
   for (const c of stage.clips) {
@@ -1121,14 +1177,18 @@ async function schedule() {
 
 async function stagePlay() {
   if (stage.playing) return stagePause();
+  const from = stageClock();                 // 先按停着的状态取起点，再标成播放中（反过来会多算一段时间，一播就往后跳）
   stage.playing = true;
   $("stPlay").textContent = "暂停";
-  await schedule();
+  await schedule(from);
   if (stage.video) { try { await vid().play(); } catch (e) {} }
   const tick = () => {
     if (!stage.playing) return;
     stageHead();
     if (!stage.video && stageClock() > stageEnd() + 0.2) return stagePause();
+    /* 放大后播放头会跑出可视范围：跟着滚 */
+    const sc = $("stScroll"), x = stageClock() * stage.px;
+    if (x > sc.scrollLeft + sc.clientWidth - 40 || x < sc.scrollLeft) sc.scrollLeft = Math.max(0, x - 80);
     stage.raf = requestAnimationFrame(tick);
   };
   tick();
@@ -1154,14 +1214,29 @@ function stageSeek(t) {
 }
 
 /* ---- 视频 ---- */
+function stageClearVideo() {
+  if (stage.playing) stagePause();
+  stage.video = null;
+  vid().removeAttribute("src"); vid().load();
+  $("stVideo").parentElement.classList.remove("has-video");
+  $("stVideoBar").hidden = true;
+  $("stVideoName").textContent = "";
+  stageRender();
+}
+function stageShowVideo(text) { $("stVideoBar").hidden = false; $("stVideoName").textContent = text; }
+
 async function useVideoFile(f) {
   if (!f) return;
+  if (!/^video\//.test(f.type || "") && !/\.(mp4|m4v|mov|webm|mkv|avi)$/i.test(f.name || "")) {
+    $("stMsg").textContent = "「" + f.name + "」不是视频文件。";
+    return;
+  }
+  if (stage.playing) stagePause();
   const url = URL.createObjectURL(f);
   vid().src = url;
   $("stVideo").parentElement.classList.add("has-video");
   stage.video = { name: null, local: true };
-  $("stVideoName").hidden = false;
-  $("stVideoName").textContent = f.name + "（正在复制到工程里，导出带声音的视频需要它）";
+  stageShowVideo(f.name + "（正在复制到工程里，导出带声音的视频需要它）");
   vid().onloadedmetadata = () => stageRender();
   vid().onseeked = () => { if (!stage.playing) { stage.t0 = vid().currentTime; stageHead(); } };
   try {
@@ -1183,7 +1258,12 @@ async function stageExport() {
                  duration: Math.max(stageEnd(), stage.video && vid().duration ? vid().duration : 0),
                  video: stage.video && stage.video.name ? stage.video.name : null, title: "对轨" };
   let d;
-  try { d = await api("/api/timeline/mix", "POST", body); } catch (e) { $("stMsg").textContent = e.message; return; }
+  try { d = await api("/api/timeline/mix", "POST", body); } catch (e) {
+    /* 文件被删了：说清楚是时间轴上哪一段 */
+    const gone = stage.clips.find((c) => e.message.includes(c.file));
+    $("stMsg").textContent = gone ? "「" + gone.name + "」（" + gone.start + " 秒处）的音频文件已经不在了，先把这段从时间轴移除。" : e.message;
+    return;
+  }
   $("stMsg").textContent = "";
   const box = $("stMsg");
   const a = document.createElement("a");
@@ -1225,7 +1305,13 @@ $("stStop").onclick = () => stageSeek(0);
 $("stExport").onclick = stageExport;
 $("stZoom").oninput = (e) => { stage.px = +e.target.value; stageRender(); };
 $("stSave").onclick = stageSave;
-$("stNew").onclick = () => { stage.clips = []; stage.sel = null; $("stName").value = "未命名"; $("stSaved").textContent = ""; stageRender(); };
+$("stNew").onclick = () => { stage.clips = []; stage.sel = null; $("stName").value = "未命名"; $("stSaved").textContent = ""; if (stage.video) stageClearVideo(); stageRender(); };
+$("stVideoRemove").onclick = () => { stageClearVideo(); stageTouch(); };
+$("stVideoSwap").onclick = () => $("stFile").click();
+/* 用视频自带的控件播放、暂停、播完时，配音跟着走 */
+vid().addEventListener("play", () => { if (!stage.playing) stagePlay(); });
+vid().addEventListener("pause", () => { if (stage.playing && !vid().ended) stagePause(); });
+vid().addEventListener("ended", () => { if (stage.playing) stagePause(); });
 $("stOpen").onchange = (e) => stageOpen(e.target.value);
 const seekFromEvent = (e) => stageSeek((e.clientX - $("stInner").getBoundingClientRect().left) / stage.px);
 /* 刻度尺永远可以点——音乐铺满整条轨的时候，轨道区是点不到空白的 */
@@ -1274,7 +1360,10 @@ async function stageMake() {
     if (makeKind === "tts") {
       const l = cur() || state.langs[0];
       if (!l) throw new Error("还没有可用的语音引擎，去「引擎」页装一个");
-      await api("/api/engine/" + l.engine + "/start", "POST").catch(() => {});
+      if (isWorker(l)) {
+        await api("/api/engine/" + l.engine + "/start", "POST");
+        await waitReady(l.engine, $("stMakeMsg"));
+      }
       items = [await api("/api/tts", "POST", { text, lang: l.code, voice: state.voice[l.code] || (l.voices[0] || {}).id, speed: 1, character: state.char })];
     }
     for (const it of items) stageAdd(it);
@@ -1359,8 +1448,9 @@ function stageLoadData(d) {
     stage.video = { name: d.video, local: false };
     vid().src = "/api/video/" + encodeURIComponent(d.video);
     $("stVideo").parentElement.classList.add("has-video");
-    $("stVideoName").hidden = false;
-    $("stVideoName").textContent = d.video;
+    stageShowVideo(d.video);
+  } else if (stage.video) {
+    stageClearVideo();                       // 这个工程没有视频：别留着上一个工程的
   }
   if (d.name) $("stName").value = d.name;
   stageRender();
@@ -1410,9 +1500,12 @@ async function stageOpen(file) {
 
 /* ---------- 键盘 ---------- */
 document.addEventListener("keydown", (e) => {
-  if (state.tab !== "stage") return;
+  if (state.tab !== "stage" || drawerOpen()) return;
   const t = e.target.tagName;
   if (t === "INPUT" || t === "TEXTAREA" || t === "SELECT") return;
+  /* 焦点在按钮、链接上时，空格和 Delete 是给那个按钮的，不是全页快捷键 */
+  if ((t === "BUTTON" || t === "A" || t === "SUMMARY") && (e.code === "Space" || e.key === "Enter" || e.key === "Delete" || e.key === "Backspace")) return;
+  if (e.key === "Escape" && stage.sel != null) { stage.sel = null; stageRender(); return; }
   const c = stage.clips.find((x) => x.uid === stage.sel);
   if (e.code === "Space") { e.preventDefault(); stagePlay(); }
   else if (e.key === "Home") { e.preventDefault(); stageSeek(0); }
@@ -1422,7 +1515,7 @@ document.addEventListener("keydown", (e) => {
     stage.sel = null; stageRender();
   } else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && !c && e.target.id === "stRuler") {
     e.preventDefault();                       // 时间尺：左右键移动播放头
-    stageSeek(Math.max(0, stage.t + (e.key === "ArrowLeft" ? -1 : 1) * (e.shiftKey ? 5 : 0.5)));
+    stageSeek(Math.max(0, stageClock() + (e.key === "ArrowLeft" ? -1 : 1) * (e.shiftKey ? 5 : 0.5)));
   } else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && c) {
     e.preventDefault();
     const d = (e.key === "ArrowLeft" ? -1 : 1) * (e.shiftKey ? 1 : 0.1);
@@ -1529,7 +1622,7 @@ async function exLoad() {
 function exRender() {
   if (!ex.items.length) {
     $("exList").replaceChildren(el("p", { className: "empty",
-      textContent: "还没有音频。先去「试音」或「台词库」生成一些。" }));
+      textContent: "还没有音频。先去「试音」生成一些（台词库的音频在台词库里用「导出…」打包）。" }));
     exSync();
     return;
   }
@@ -1665,6 +1758,7 @@ $("exOpen").onclick = () => { openDrawer("pageExport"); exInit(); };
 $("ttsAllHistory").onclick = () => { openDrawer("historyDrawer"); loadHistory(); };
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !drawerOpen() && $("slMenu").open) { $("slMenu").open = false; $("slMenu").querySelector("summary").focus(); }
+  else if (e.key === "Escape" && !drawerOpen() && $("slInspect").classList.contains("open")) $("slInspect").classList.remove("open");
 });
 
 /* ---------- 台词库 ---------- */
@@ -1707,7 +1801,8 @@ async function slList(want) {
   /* 草稿一直在列表里：选它再粘贴，就是从头开一份新的，不会并进别的台词库 */
   if (!items.some((x) => x.draft)) items.unshift({ file: "_draft", draft: true, lines: 0, empty: true });
   const opts = items.map((x) => el("option", { value: x.file,
-    textContent: x.empty ? "草稿（空）" : (x.draft ? "草稿" : x.name) + "（" + x.lines + " 句）" }));
+    textContent: x.empty ? "草稿（空）" : x.draft ? "草稿（" + x.lines + " 句）" : x.name + " · " + x.lines,
+    translate: !!x.draft }));            // 台词库名是用户写的：切界面语言时不能被「翻译」
   $("slPick").replaceChildren(...opts);
   const pick = items.find((x) => x.file === want) || items.find((x) => !x.empty) || items[0];
   sl.draftEmpty = !!items.find((x) => x.file === "_draft" && x.empty);
@@ -1722,6 +1817,7 @@ async function slLoad(file) {
   if (!file) { sl.lib = null; slRender(); return; }
   slRemember(file);
   await slRefresh();
+  if (file !== sl.lastPolled) { sl.lastPolled = file; sl.sawRunning = false; slPollJob(); }   // 换了库：进度条、停止按钮按这个库的任务重新对一遍
 }
 
 /* 只重新读数据、重画，不动正在编辑的那句和其他界面状态（生成过程中会反复调用） */
@@ -1787,7 +1883,23 @@ function slLangLabel(code) {
   return l ? l.label : code;
 }
 
+/* 重画会换掉按钮：记下焦点在哪，画完放回同一个（或同一处的）控件，键盘用户才不会每一步都被甩回页首 */
 function slRender() {
+  const a = document.activeElement;
+  const box = a && a !== document.body ? a.closest("#slLines,#slInspect,#slChips,#slCast,#pageScript") : null;
+  const key = box && { id: a.id, tag: a.tagName, label: a.getAttribute("aria-label"), text: a.textContent.trim(), box: box.id };
+  slRenderInner();
+  if (!key || a.isConnected) return;
+  let to = key.id && $(key.id);
+  const b = $(key.box);
+  if (!to && b) to = [...b.querySelectorAll(key.tag)].find((x) =>
+    (key.label && x.getAttribute("aria-label") === key.label) || (!key.label && x.textContent.trim() === key.text));
+  if (!to && key.box === "slLines") to = b.querySelector(".lt-wrap");
+  if (!to && key.box === "slInspect") to = b.querySelector("button, textarea");
+  if (to) to.focus({ preventScroll: true });
+}
+
+function slRenderInner() {
   const lib = sl.lib;
   const cur0 = cur();
   /* 分成几个文字节点：每段都是语言包里的整条，换语言时才能整条命中 */
@@ -1796,10 +1908,11 @@ function slRender() {
     : (cur0 ? ["新导入的台词库会用「试音」页当前选的语言：", cur0.label] : [])));
   for (const id of ["slSaveAs", "slDel", "slExportOpen", "slCsv"]) $(id).disabled = !lib;
   /* 选着有名字的台词库时，导入 = 把改过的剧本并进来；选着草稿时 = 从头开一份 */
-  const merge = lib && sl.file !== "_draft";
+  const hasTakes = lib && lib.lines.some((x) => Object.values(x.langs || {}).some((v) => (v.takes || []).length));
+  const merge = lib && lib.lines.length && (sl.file !== "_draft" || hasTakes);
   $("slImport").textContent = merge ? "更新这个台词库" : "导入";
   $("slImportTitle").textContent = merge ? "更新剧本" : "导入剧本";
-  $("slImport").title = merge ? "把改过的剧本并进当前台词库：只有改过的句子会变成需重做。要开一份新的，先在上面选「草稿」。" : "";
+  $("slImport").title = merge ? "把改过的剧本并进当前台词库：只有改过的句子会变成需重做。要开一份新的，用 ⋯ 里的「新建台词库」。" : "";
   slRenderLangs();
   /* 空台词库：只剩导入这一件事可做，就只摆导入 */
   const empty = !lib || !lib.lines.length;
@@ -1870,7 +1983,8 @@ function slRenderCast() {
     const e = lib.cast[n];
     const sel = el("select", { "aria-label": "选声音" });
     const chars = (state.chars || []).map((ch) => el("option", { value: "char:" + ch.id, textContent: "★ 角色 " + ch.name + "（" + slLangLabel(ch.lang) + "）" }));
-    const voices = l ? l.voices.map((v) => el("option", { value: "voice:" + v.id, textContent: v.name + "（" + v.gender + "）" })) : [];
+    /* 「自己描述声音」要有一段描述，台词库页没有描述框：不放进来 */
+    const voices = l ? l.voices.filter((v) => v.id !== "custom" && v.id !== "design").map((v) => el("option", { value: "voice:" + v.id, textContent: v.name + "（" + v.gender + "）" })) : [];
     sel.replaceChildren(el("option", { value: "", textContent: "— 还没选声音 —" }), ...chars, ...voices);
     sel.value = e.character ? "char:" + e.character : (e.voice ? "voice:" + e.voice : "");
     sel.onchange = () => {
@@ -1884,9 +1998,10 @@ function slRenderCast() {
     code.onchange = () => slSaveMeta({ cast: { [n]: { code: code.value } } });
     const top = el("div", { className: "cast-top" },
       el("span", { className: "cast-av", "aria-hidden": "true", textContent: (n || "旁").slice(0, 1) }),
-      el("span", { className: "cast-name", textContent: n || "（没写角色名）" }), code);
+      el("span", { className: "cast-name", textContent: n || "（没写角色名）", title: n, translate: !n }), code);
     const card = el("div", { className: "cast-card" }, top, sel);
     if (!e.assigned) card.append(el("span", { className: "sl-warn", textContent: "还没选声音：这个角色的句子生成不了。" }));
+    else if (e.identity_stale) card.append(el("span", { className: "sl-warn", textContent: "原文换了声音，身份音频过期了：点「重做身份音频」，其他语言才会跟着变。" }));
     const tools = el("div", { className: "row" });
     if (lib.languages.length > 1) {
       if (e.identity) {
@@ -1899,7 +2014,8 @@ function slRenderCast() {
         const mk = el("button", { type: "button", className: "tiny", textContent: e.identity ? "重做身份音频" : "生成身份音频",
           title: "用原文的声音念一段约 10 秒的句子，存成这个角色的身份音频。原文以外的语言都克隆它。" });
         mk.onclick = () => slIdentity(n, mk);
-        mk.disabled = !e.assigned;
+        mk.disabled = !e.assigned || !!sl.jobRunning;
+        if (sl.jobRunning) mk.title = "台词库正在生成，等它跑完再做身份音频";
         tools.append(mk);
       }
       for (const L of lib.languages.slice(1)) {
@@ -1931,7 +2047,10 @@ function slRenderLines() {
   if (!sl.shownIds.includes(sl.sel)) sl.sel = sl.shownIds[0] || "";
   const all = sl.lang === "*";
   const head = all ? ["ID", "角色", ...lib.languages.map(slLangName)] : ["状态", "ID", "角色", "台词", "表演", "版本"];
+  const cols = all ? [["c-id"], ["c-who"], ...lib.languages.map(() => [""])]
+    : [["c-st"], ["c-id"], ["c-who"], [""], ["c-perf"], ["c-takes"]];
   const table = el("table", { className: "lt" }, el("caption", { className: "vh", textContent: "台词" }),
+    el("colgroup", {}, ...cols.map(([c]) => el("col", { className: c }))),
     el("thead", {}, el("tr", {}, ...head.map((h) => el("th", { scope: "col", textContent: h })))),
     el("tbody", {}, ...shown.slice(0, SL_MAX_ROWS).map(([ln, i]) => all ? slRowAll(ln) : slRow(ln, i))));
   const out = [];
@@ -1945,10 +2064,15 @@ function slRenderLines() {
   $("slLines").replaceChildren(...out);
 }
 
+function slWho(ln) {
+  return ln.speaker ? el("td", { className: "who", textContent: ln.speaker, title: ln.speaker, translate: false })
+    : el("td", { className: "who", textContent: "（旁白）" });
+}
+
 function slIdCell(ln) {
-  const b = el("button", { type: "button", className: "ghost tiny", textContent: ln.id, "aria-current": String(ln.id === sl.sel) });
+  const b = el("button", { type: "button", className: "ghost tiny", textContent: ln.id, title: ln.id, translate: false, "aria-current": String(ln.id === sl.sel) });
   b.style.fontFamily = "var(--font-num)";
-  b.onclick = (ev) => { ev.stopPropagation(); slSelect(ln.id); };
+  b.onclick = (ev) => { ev.stopPropagation(); slSelect(ln.id); $("slInspect").classList.add("open"); };
   return el("td", {}, b);
 }
 
@@ -1956,14 +2080,15 @@ function slTr(ln, cls, cells) {
   const tr = el("tr", { className: cls }, ...cells);
   tr.dataset.id = ln.id;
   if (ln.id === sl.sel) tr.setAttribute("data-sel", "");
-  tr.onclick = () => slSelect(ln.id);
+  tr.onclick = () => { slSelect(ln.id); $("slInspect").classList.add("open"); };   // 窄窗口下才看得出效果
   return tr;
 }
 
 function slRow(ln, i) {
   const L = slCur();
   const v = slV(ln, L);
-  const txt = el("td", { className: "txt" }, el("div", {}, v.text || el("span", { className: "muted", textContent: "（还没有译文）" })));
+  const txt = el("td", { className: "txt" }, v.text ? el("div", { translate: false }, v.text)
+    : el("div", {}, el("span", { className: "muted", textContent: "（还没有译文）" })));
   if (v.suspect) txt.append(el("div", { className: "sub warn", textContent: "可能念错了" }));
   else if (v.status === "stale") txt.append(el("div", { className: "sub", textContent: "台词或声音改过，需要重做" }));
   if (ln.direction) txt.append(el("div", { className: "sub" }, el("span", { textContent: "语气：" }), el("span", { textContent: ln.direction })));
@@ -1972,7 +2097,7 @@ function slRow(ln, i) {
   return slTr(ln, v.status === "removed" ? "removed" : "", [
     el("td", {}, el("span", { className: "sl-st " + v.status, textContent: SL_LABEL[v.status] })),
     slIdCell(ln),
-    el("td", { className: "who", textContent: ln.speaker || "（旁白）" }),
+    slWho(ln),
     txt,
     el("td", {}, ln.perf && (ln.perf.emotion || ln.perf.speed) ? slPerfChip(ln.perf) : el("span", { className: "muted", textContent: "—" })),
     el("td", {}, (v.takes || []).length ? takes : el("span", { className: "muted", textContent: "—" })),
@@ -1985,11 +2110,11 @@ function slRowAll(ln) {
   const removed = slV(ln, langs[0]).status === "removed";
   return slTr(ln, removed ? "removed" : "", [
     slIdCell(ln),
-    el("td", { className: "who", textContent: ln.speaker || "（旁白）" }),
+    slWho(ln),
     ...langs.map((L) => {
       const v = slV(ln, L);
       const td = el("td", { className: "lang" }, el("span", { className: "dot " + v.status, title: SL_LABEL[v.status] }),
-        el("span", {}, v.text || el("span", { className: "muted", textContent: "（还没有译文）" })));
+        v.text ? el("span", { translate: false }, v.text) : el("span", { className: "muted", textContent: "（还没有译文）" }));
       if (v.suspect) td.append(el("div", { className: "sub warn", textContent: "可能念错了" }));
       return td;
     }),
@@ -2020,9 +2145,11 @@ function slRenderInspect() {
   if (!box.children.length) for (const k of ["head", "form", "takes", "acts"]) box.append(el("div", { className: "insp-" + k }));
   const part = (k) => box.querySelector(".insp-" + k);
   const pos = (sl.shownIds || []).indexOf(ln.id);
-  part("head").replaceChildren(el("div", { className: "ins-head" }, el("span", { className: "id", textContent: ln.id }),
-    el("span", { className: "who", textContent: ln.speaker || "（旁白）" }),
-    el("span", { className: "pos", textContent: pos >= 0 ? (pos + 1) + " / " + sl.shownIds.length : "" })));
+  const close = el("button", { type: "button", className: "ghost tiny insp-close", textContent: "✕", "aria-label": "关闭详情" });
+  close.onclick = () => $("slInspect").classList.remove("open");
+  part("head").replaceChildren(el("div", { className: "ins-head" }, el("span", { className: "id", textContent: ln.id, translate: false }),
+    el("span", { className: "who", textContent: ln.speaker || "（旁白）", translate: !ln.speaker }),
+    el("span", { className: "pos", textContent: pos >= 0 ? (pos + 1) + " / " + sl.shownIds.length : "" }), close));
   /* 正在改的那句不重画：生成过程中会反复刷新，不能把打了一半的字冲掉 */
   const f = part("form").firstChild;
   if (!f || f.dataset.line !== ln.id + "|" + langs.join(",") || (!f.dataset.dirty && f.dataset.key !== key)) {
@@ -2061,13 +2188,17 @@ function slForm(ln, langs, key) {
   const L0 = langs[0];
   const support = ((sl.lib.cast[ln.speaker] || {}).perf || {})[L0];
   const drifts = (sl.lib.cast[ln.speaker] || {}).drifts && L0 === sl.lib.languages[0];
-  const hint = support === "no" ? "这个声音不收情绪，只会调语速和停顿。"
+  const assigned = (sl.lib.cast[ln.speaker] || {}).assigned;
+  const hint = !assigned ? "" : support === "no" ? "这个声音不收情绪，只会调语速和停顿。"
     : support === "intensity" ? "这个声音只能调强度，不分情绪种类。"
     : drifts ? "这个声音是 Qwen3 按文字描述设计的，加情绪会改变描述，可能听起来像另一个人。" : "";
   const save = el("button", { type: "button", className: "primary", textContent: "保存", disabled: true });
   const reset = el("button", { type: "button", className: "ghost", textContent: "还原" });
   save.onclick = async () => {
     const p = { emotion: emo.value, intensity: +inten.value, speed: +spd.value };
+    /* 原文不能清空（清空译文 = 回到「没有译文」可以）：先拦下，别等保存失败后把改了一半的状态丢掉 */
+    const src = [...form.querySelectorAll("textarea")].find((ta) => ta.dataset.lang === sl.lib.languages[0]);
+    if (src && !src.value.trim()) { slErr("原文不能是空的。要去掉这句，在剧本里删掉它再导入一次。"); src.focus(); return; }
     let first = true;
     for (const ta of form.querySelectorAll("textarea")) {
       const L = ta.dataset.lang;
@@ -2096,6 +2227,8 @@ function slTakesFor(ln, L, showLang) {
   const v = slV(ln, L);
   const sec = el("div", { className: "ins-sec" });
   sec.append(el("span", { className: "label", textContent: showLang ? slLangName(L) + " · 版本" : "版本" }));
+  if (v.status === "notext" && (v.takes || []).length)
+    sec.append(el("p", { className: "muted", textContent: "这种语言的台词清空了：下面是旧版本，连播和导出都会跳过。" }));
   if (!(v.takes || []).length) {
     sec.append(el("p", { className: "muted", textContent: v.status === "notext" ? "还没有译文。" : "还没生成。" }));
     return sec;
@@ -2108,7 +2241,8 @@ function slTakesFor(ln, L, showLang) {
     play.onclick = () => slPlay([t.file]);
     const meta = el("div", { className: "meta" }, el("b", { textContent: "第 " + (k + 1) + " 版" }),
       t.duration ? el("span", { textContent: " · " + t.duration + " 秒" }) : "");
-    if (t.check) meta.append(el("div", { className: sus ? "heard" : "", textContent: sus ? "可能念错了，听写出来是：「" + t.check.heard + "」" : "听写一致" }));
+    if (t.check && !(v.checked_takes || [])[k]) meta.append(el("div", { className: "muted", textContent: "台词改过了，之前的听写结果不算数" }));
+    else if (t.check) meta.append(el("div", { className: sus ? "heard" : "", textContent: sus ? "可能念错了，听写出来是：「" + t.check.heard + "」" : "听写一致" }));
     const pick = on ? el("span", { className: "badge ok", textContent: "已选定" })
       : el("button", { type: "button", className: "tiny", textContent: "选定" });
     if (!on) pick.onclick = () => slPick(ln.id, k, false, L);
@@ -2171,7 +2305,7 @@ document.addEventListener("keydown", (e) => {
   } else if (/^[1-9]$/.test(e.key) && ln && sl.lang !== "*") {
     const k = +e.key - 1, v = slV(ln, slCur());
     if (v.takes && v.takes[k]) { e.preventDefault(); slPlay([v.takes[k].file]); if (v.pick !== k) slPick(ln.id, k, false); }
-  } else if (e.key === "Enter" && t !== "BUTTON" && ln) {
+  } else if (e.key === "Enter" && t !== "BUTTON" && t !== "A" && t !== "SUMMARY" && ln) {
     const ta = $("slInspect").querySelector("textarea");
     if (ta) { e.preventDefault(); ta.focus(); }
   }
@@ -2183,12 +2317,13 @@ function slExportPrep() {
   const p = (sl.presets || {})[$("slPreset").value];
   $("slPresetNote").textContent = p && p.note ? p.note : "";
   const langs = $("slExportLang").value ? [$("slExportLang").value] : lib.languages;
-  let ok = 0, sus = 0, notPicked = 0, notDone = 0;
+  let ok = 0, sus = 0, notPicked = 0, notDone = 0, noText = 0;
   for (const ln of lib.lines) for (const L of langs) {
     const v = slV(ln, L);
     if (v.status === "picked") { ok++; if (v.suspect) sus++; }
     else if (v.status === "unpicked") notPicked++;
     else if (v.status === "todo" || v.status === "stale") notDone++;
+    else if (v.status === "notext") noText++;
   }
   $("slExportCount").textContent = "会导出 " + ok + " 个音频";
   $("slExport").disabled = !ok;
@@ -2196,6 +2331,7 @@ function slExportPrep() {
   if (sus) warn.push(el("span", {}, el("b", { textContent: String(sus) }), " 句被听写校对标了「可能念错」，导出说明里会列出来"));
   if (notPicked) warn.push(el("span", {}, el("b", { textContent: String(notPicked) }), " 句还没选定版本，不会导出"));
   if (notDone) warn.push(el("span", {}, el("b", { textContent: String(notDone) }), " 句还没生成或需要重做，不会导出"));
+  if (noText) warn.push(el("span", {}, el("b", { textContent: String(noText) }), " 句没有译文，不会导出"));
   $("slExportWarn").replaceChildren(...(warn.length ? [el("div", { className: "note", style: "display:flex;flex-direction:column;gap:4px" },
     el("b", { textContent: "导出前看一下" }), ...warn)] : []));
 }
@@ -2215,7 +2351,7 @@ function slPlay(files) {
 
 function slPickedFile(ln, L) {
   const v = ln && slV(ln, L);
-  if (!v || !v.takes || !v.takes.length) return null;
+  if (!v || !v.takes || !v.takes.length || v.status === "notext" || v.status === "removed") return null;
   const t = (v.pick !== null && v.pick !== undefined) ? v.takes[v.pick] : v.takes[v.takes.length - 1];
   return t && t.file;
 }
@@ -2247,21 +2383,30 @@ async function slIdentity(speaker, btn) {
   slRender();
 }
 
+/* 请求回来时如果已经切到别的台词库，旧库的结果不能再套到页面上（否则接下来的编辑会写进新库） */
+async function slCall(path, body) {
+  const file = sl.file;
+  const lib = await api(path(file), "POST", body);
+  if (sl.file !== file) throw Object.assign(new Error(""), { stale: true });
+  sl.lib = lib;
+  return lib;
+}
+
 async function slSaveMeta(body) {
-  try { sl.lib = await api("/api/script", "POST", { file: sl.file, ...body }); $("slMsg").textContent = ""; }
-  catch (e) { slErr(e.message); }
+  try { await slCall(() => "/api/script", { file: sl.file, ...body }); $("slMsg").textContent = ""; }
+  catch (e) { if (e.stale) return; slErr(e.message); }
   slRender();
 }
 
 async function slEdit(body, quiet) {
-  try { sl.lib = await api("/api/script/" + encodeURIComponent(sl.file) + "/line", "POST", body); sl.editing = ""; $("slMsg").textContent = ""; }
-  catch (e) { slErr(e.message); }
+  try { await slCall((f) => "/api/script/" + encodeURIComponent(f) + "/line", body); sl.editing = ""; $("slMsg").textContent = ""; }
+  catch (e) { if (e.stale) return; slErr(e.message); }
   if (!quiet) slRender();
 }
 
 async function slPick(id, take, prune, lang) {
-  try { sl.lib = await api("/api/script/" + encodeURIComponent(sl.file) + "/pick", "POST", { id, take, prune: !!prune, lang: lang || slCur() }); }
-  catch (e) { slErr(e.message); }
+  try { await slCall((f) => "/api/script/" + encodeURIComponent(f) + "/pick", { id, take, prune: !!prune, lang: lang || slCur() }); }
+  catch (e) { if (e.stale) return; slErr(e.message); }
   slRender();
 }
 
@@ -2291,13 +2436,20 @@ async function slPollJob() {
   let j;
   try { j = await api("/api/script/" + encodeURIComponent(sl.file) + "/job"); } catch (e) { return; }
   const running = !!j.running;
+  if (running && $("slStop").hidden) {        // 「停止」出现在「生成」原来的位置：双击生成的第二下别点到它
+    $("slStop").disabled = true;
+    setTimeout(() => { $("slStop").disabled = false; }, 800);
+  }
   $("slStop").hidden = !running;
-  $("slGo").disabled = running || !slNeed();
+  $("slGo").disabled = running || !slNeed() || !!j.other;
+  $("slGo").title = j.other ? "另一个台词库正在生成，一次只能跑一个" : "";
+  if (j.other) { sl.timer = setTimeout(slPollJob, 2000); }   // 那边跑完了这边的「生成」才能用
   $("slCheck").disabled = running;
   $("slJob").hidden = !running;
+  sl.jobRunning = running;
   if (running) {
+    if (!sl.sawRunning) $("slMsg").textContent = "";   // 只在刚开始时清一次：中途的提示（比如 409）要留得住
     sl.sawRunning = true;
-    $("slMsg").textContent = "";
     $("slJobFill").style.transform = "scaleX(" + (j.total ? Math.min(1, j.done / j.total) : 0.05) + ")";
     $("slJobText").textContent = j.phase === "听写校对" ? "听写校对：" + j.current
       : !j.total ? (j.phase || "听写校对中")
@@ -2308,7 +2460,8 @@ async function slPollJob() {
     const failed = (j.failed || []).map((x) => x.id + (x.lang ? "（" + x.lang + "）" : "") + "：" + x["原因"]).join("；");
     const chk = j.checked ? "听写校对了 " + j.checked + " 版，" + (j.suspect ? "其中 " + j.suspect + " 版可能念错了（「只看」选「可能念错」）。" : "都对得上。")
       : (j.check_note ? j.check_note + "。" : "");
-    $("slMsg").textContent = (j.phase === "已停止" ? "已停止。" : j.total ? "生成完了。" : "校对完了。") + chk
+    const held = j.held ? j.held + "。" : "";
+    $("slMsg").textContent = (j.phase === "已停止" ? "已停止，已经生成的版本都留着。" : j.total ? "生成完了。" : "校对完了。") + chk + held
       + (failed ? "失败的句子：" + failed : "");
     $("slMsg").className = failed ? "msg" : "muted";
     await slRefresh();
@@ -2331,16 +2484,25 @@ async function slImport() {
     const d = await r.json();
     if (!r.ok) throw new Error(d.detail || "导入失败");
     const rep = d["报告"];
-    $("slReport").textContent = "导入完成：新增 " + rep["新增"] + " 句，改动 " + rep["改动"] + " 句，不变 " + rep["不变"] + " 句"
-      + (rep["已从剧本删除"] ? "，" + rep["已从剧本删除"] + " 句已不在剧本里" : "")
-      + (rep["跳过"].length ? "。跳过：" + rep["跳过"].slice(0, 5).join("；") : "") + "。";
+    const msg = "导入完成：新增 " + rep["新增"] + " 句，改动 " + rep["改动"] + " 句，不变 " + rep["不变"] + " 句"
+      + (rep["已从剧本删除"] ? "，" + rep["已从剧本删除"] + " 句已不在剧本里（「只看」选「已从剧本删除」可以看到）" : "")
+      + (rep["跳过"].length ? "。跳过 " + rep["跳过"].length + " 处：" + rep["跳过"].slice(0, 5).join("；") : "") + "。";
     fileEl.value = ""; $("slText").value = "";
     sl.importOpen = false;
     await slList(d.script.file);
+    /* 导入框收起后报告要留在页面上看得到；有删除或跳过时用醒目的颜色 */
+    $("slMsg").className = (rep["已从剧本删除"] || rep["跳过"].length) ? "msg warn" : "muted";
+    $("slMsg").textContent = msg;
   } catch (e) { slErr(e.message); }
 }
 
-async function slExport() {
+async function slExport() {                 // 双击只导一份
+  if (sl.exporting) return;
+  sl.exporting = true; $("slExport").disabled = true;
+  try { await slExportRun(); } finally { sl.exporting = false; $("slExport").disabled = false; }
+}
+
+async function slExportRun() {
   $("slMsg").className = "muted";
   $("slMsg").textContent = $("slSubs").checked ? "正在导出…（第一次算逐字时间要加载对齐组件，会慢一些）" : "正在导出…";
   try {
@@ -2349,26 +2511,29 @@ async function slExport() {
       body: JSON.stringify({ preset: $("slPreset").value, langs: $("slExportLang").value ? [$("slExportLang").value] : [],
         subtitles: $("slSubs").checked }) });
     if (!r.ok) { const d = await r.json(); throw new Error(d.detail || "导出失败"); }
-    const rep = JSON.parse(decodeURIComponent(r.headers.get("X-Export-Report") || "%7B%7D"));
+    let rep = {};
+    try { rep = JSON.parse(decodeURIComponent(r.headers.get("X-Export-Report") || "%7B%7D")); } catch (e) { /* 报告坏了也照样下载 */ }
+    const missed = Array.isArray(rep["没导出"]) ? rep["没导出"].length : (rep["没导出"] || 0);
     const blob = await r.blob();
     const a = el("a", { href: URL.createObjectURL(blob), download: "shengfang-" + sl.file + "-" + $("slPreset").value + ".zip" });
     document.body.append(a); a.click(); a.remove();
     closeDrawers();
     $("slMsg").className = "muted";
-    $("slMsg").textContent = "导出了 " + (rep["导出"] || 0) + " 句。" + ((rep["没导出"] || []).length ? "没导出 " + rep["没导出"].length + " 句，原因写在 zip 里的「导出说明.txt」。" : "");
+    $("slMsg").textContent = "导出了 " + (rep["导出"] || 0) + " 个音频。" + (missed ? "没导出 " + missed + " 个，原因写在 zip 里的「导出说明.txt」。" : "");
   } catch (e) { slErr(e.message); }
 }
 
 function slAskName(mode) {
   sl.nameMode = mode;
   $("slNameRow").hidden = false;
+  $("slNameTitle").textContent = mode === "saveas" ? "另存为：" : "新建台词库：";
   $("slName").value = "";
   $("slName").focus();
 }
 
 async function slNameOk() {
   const name = $("slName").value.trim();
-  if (!name) return;
+  if (!name) { slErr("先写个名字。"); $("slName").focus(); return; }
   try {
     const body = sl.nameMode === "saveas" ? { file: sl.file, save_as: name } : { name, lang: state.lang || "ja-irodori" };
     const lib = await api("/api/script", "POST", body);
@@ -2387,12 +2552,18 @@ $("slPreset").onchange = slExportPrep;
 $("slExportLang").onchange = slExportPrep;
 $("slSearch").oninput = () => { sl.search = $("slSearch").value; slRenderLines(); slRenderInspect(); };
 $("slNameOk").onclick = slNameOk;
-$("slName").onkeydown = (e) => { if (e.key === "Enter") slNameOk(); };
-$("slNameCancel").onclick = () => { $("slNameRow").hidden = true; };
+$("slName").onkeydown = (e) => { if (e.key === "Enter") slNameOk(); else if (e.key === "Escape") $("slNameCancel").onclick(); };
+$("slNameCancel").onclick = () => { $("slNameRow").hidden = true; $("slMenu").querySelector("summary").focus(); };
+function slDisarm() { sl.delArmed = false; $("slDel").textContent = "删除这个台词库"; }
+$("slMenu").addEventListener("toggle", () => { if (!$("slMenu").open) slDisarm(); });
+$("slMenu").addEventListener("focusout", (e) => { if (!$("slMenu").contains(e.relatedTarget)) $("slMenu").open = false; });
 $("slDel").onclick = async () => {
   if (!sl.delArmed) { sl.delArmed = true; $("slDel").textContent = "再点一次确认删除"; return; }
-  try { await api("/api/script/" + encodeURIComponent(sl.file), "DELETE"); } catch (e) { slErr(e.message); }
+  const gone = (sl.lib && sl.lib.name) || sl.file;
+  slDisarm(); $("slMenu").open = false;
+  try { await api("/api/script/" + encodeURIComponent(sl.file), "DELETE"); } catch (e) { slErr(e.message); return; }
   sl.file = ""; await slList("");
+  $("slMsg").className = "muted"; $("slMsg").textContent = "已删除台词库「" + gone + "」。";
 };
 $("slImport").onclick = slImport;
 $("slSample").onclick = () => { $("slText").value = SL_SAMPLE; };
@@ -2440,7 +2611,14 @@ function renderLangs() {
       const name = l.label.split(" · ")[0];
       const b = el("button", { type: "button", textContent: name });
       b.setAttribute("aria-pressed", String(l.code === state.lang));
-      b.onclick = () => { state.lang = l.code; renderLangs(); renderVoices(); };
+      b.onclick = () => {
+        state.lang = l.code;
+        try { localStorage.setItem("sf.lang", l.code); } catch (e) { /* 无痕模式 */ }
+        const ch = (state.chars || []).find((x) => x.id === state.char);
+        if (ch && ch.lang !== l.code) { state.char = ""; renderChars(); }
+        $("msg").textContent = "";
+        renderLangs(); renderVoices();
+      };
       row.append(b);
     }
     box.append(row);
@@ -2478,10 +2656,13 @@ const GROUP_ORDER = ["我克隆的", "按描述生成", "内置音色"];
 
 function renderVoices() {
   const l = cur(); if (!l) return;
-  if (!l.voices.some((v) => v.id === state.voice[l.code]) && l.voices.length) state.voice[l.code] = l.voices[0].id;
+  /* 默认选一个现成的声音：「自己描述声音」要先写描述，不适合当默认 */
+  if (!l.voices.some((v) => v.id === state.voice[l.code]) && l.voices.length)
+    state.voice[l.code] = (l.voices.find((v) => v.id !== "custom" && v.id !== "design") || l.voices[0]).id;
   const hasSex = l.voices.some((v) => v.sex);
   $("sexFilter").replaceChildren(...(hasSex ? [["all", "全部"], ["f", "女声"], ["m", "男声"]] : []).map(([k, t]) => {
-    const n = k === "all" ? l.voices.length : l.voices.filter((v) => v.sex === k).length;
+    /* 不分男女的（克隆、自己描述）两边都会显示，数字要和点开后看到的一样 */
+    const n = k === "all" ? l.voices.length : l.voices.filter((v) => !v.sex || v.sex === k).length;
     const b = el("button", { type: "button", textContent: t + " " + n });
     b.setAttribute("aria-pressed", String(state.sex === k));
     b.onclick = () => { state.sex = k; renderVoices(); };
@@ -2501,7 +2682,7 @@ function renderVoices() {
       const b = el("button", { type: "button" }, el("b", { textContent: v.name }),
                    el("small", { textContent: v.gender }));
       b.setAttribute("aria-pressed", String(v.id === state.voice[l.code]));
-      b.onclick = () => { state.voice[l.code] = v.id; renderVoices(); };
+      b.onclick = () => { state.voice[l.code] = v.id; if (state.char) { state.char = ""; renderChars(); } renderVoices(); };
       grid.append(b);
     }
     box.append(grid);
@@ -2528,6 +2709,8 @@ function renderMix() {
 async function loadVoices() {
   const d = await api("/api/voices");
   state.langs = d.langs; state.kokoroVoices = d.kokoro_voices;
+  /* 记住上次用的语言和引擎：不然每次重开都回到日语，导入英文剧本会被当成日语原文 */
+  if (!state.lang) { try { state.lang = localStorage.getItem("sf.lang") || null; } catch (e) { /* 读不了就用默认 */ } }
   if (!cur()) state.lang = d.langs[0].code;
   $("aivisNote").hidden = d.aivis;
   renderLangs(); renderVoices();
@@ -2552,8 +2735,13 @@ function renderHistory(items) {
 function historyClip(i) {
   const url = "/audio/" + encodeURIComponent(i.file);
   const del = el("button", { type: "button", textContent: "删除", className: "tiny ghost" });
-  del.onclick = async () => { await api("/api/history/" + i.id, "DELETE"); loadHistory(); };
-  return el("div", { className: "clip" }, el("p", { textContent: i.text }), el("span", { className: "muted", textContent: label(i) }),
+  del.onclick = async () => {
+    /* 会把文件从硬盘上删掉：点两次才算 */
+    if (!del.dataset.armed) { del.dataset.armed = "1"; del.textContent = "再点一次确认删除"; return; }
+    try { await api("/api/history/" + i.id, "DELETE"); } catch (e) { /* 已经没了 */ }
+    loadHistory(); stageLib();
+  };
+  return el("div", { className: "clip" }, el("p", { textContent: i.text, translate: false }), el("span", { className: "muted", textContent: label(i) }),
     el("audio", { controls: true, preload: "none", src: url, "aria-label": "试听" }),
     el("div", { className: "row" }, el("a", { href: url + "?download=1", textContent: "下载 WAV" }),
       ...(i.seed ? [keepBtn(i)] : []), del));
@@ -2565,24 +2753,46 @@ async function generate() {
   const text = $("text").value.trim();
   if (state.busy) return;
   if (!text) { $("msg").textContent = "请先输入文本。"; return; }
-  state.busy = true; $("go").disabled = true; $("go").textContent = "生成中…"; $("msg").textContent = "";
+  const l = cur(), lang = state.lang, voice = state.voice[lang] || "";
+  const instruct = $("instruct").value;
+  if ((voice === "design" || voice === "custom") && !instruct.trim() && !state.char) {
+    $("msg").className = "msg"; $("msg").textContent = "选了「自己描述声音」：先在声音描述里写几句这个人的声音是什么样的。";
+    return;
+  }
+  /* 点下去那一刻的设置就是这次用的：加载模型期间换了语言也不影响这一条 */
+  const body = { text, lang, voice, speed: +$("speed").value, emotion: +$("emotion").value, tempo: +$("tempo").value,
+    instruct, character: state.char, cfg_speaker: +$("cfgSpeaker").value, cfg_caption: +$("cfgCaption").value, pitch: +$("pitch").value };
+  const ch = (state.chars || []).find((x) => x.id === state.char);
+  const engine = ch ? ((state.langs.find((x) => x.code === ch.lang) || l || {}).engine) : (l && l.engine);
+  state.busy = true; $("go").disabled = true; $("go").textContent = "生成中…"; $("msg").className = "msg"; $("msg").textContent = "";
   try {
-    const l = cur();
-    if (isWorker(l)) {
+    if (WORKER_ENGINES.includes(engine)) {          // 选了角色时，按角色自己的引擎加载
       $("go").textContent = "加载模型中…";
-      await api("/api/engine/" + l.engine + "/start", "POST");
-      await waitReady(l.engine, $("engineNote"));
+      await api("/api/engine/" + engine + "/start", "POST");
+      await waitReady(engine, $("engineNote"));
       $("go").textContent = "生成中…";
     }
-    await api("/api/tts", "POST", { text, lang: state.lang, voice: state.voice[state.lang] || "", speed: +$("speed").value, emotion: +$("emotion").value, tempo: +$("tempo").value, instruct: $("instruct").value, character: state.char,
-      cfg_speaker: +$("cfgSpeaker").value, cfg_caption: +$("cfgCaption").value, pitch: +$("pitch").value });
+    await api("/api/tts", "POST", body);
     await loadHistory(); playFirst();
+    $("msg").className = "muted"; $("msg").textContent = "生成好了，正在播放。";   // 读屏用户也要知道做完了
   } catch (e) { $("msg").textContent = "出错了：" + e.message; }
-  finally { state.busy = false; $("go").disabled = false; $("go").textContent = "生成语音"; }
+  finally {
+    const lost = document.activeElement === document.body;   // 按钮被禁用时焦点掉了：做完放回来
+    state.busy = false; $("go").disabled = false; $("go").textContent = "生成语音";
+    if (lost) $("go").focus();
+  }
 }
-$("text").oninput = () => { $("count").textContent = $("text").value.length; };
+$("text").oninput = () => {
+  const n = [...$("text").value].length;            // 按字算，不按 UTF-16 单位（表情符号算一个）
+  $("count").textContent = n;
+  $("count").parentElement.style.color = n > 5000 ? "var(--neg)" : "";
+};
 for (const k of ["speed", "emotion", "tempo", "cfgSpeaker", "cfgCaption", "pitch"]) $(k).oninput = () => { $(k + "Label").textContent = (+$(k).value).toFixed(1) + (k === "speed" ? "×" : ""); };
-$("sample").onclick = () => { $("text").value = SAMPLES[state.lang] || ""; $("text").oninput(); };
+$("sample").onclick = () => {
+  const t = SAMPLES[state.lang] || SAMPLES[(state.lang || "").split("-")[0]];
+  if (!t) return;                                   // 没有这种语言的示例：别把写好的字清掉
+  $("text").value = t; $("text").oninput();
+};
 $("go").onclick = generate;
 function renderClones(items) {
   const l = cur();
@@ -2591,8 +2801,14 @@ function renderClones(items) {
   $("clList").replaceChildren(...mine.map((c) => {
     const del = el("button", { type: "button", textContent: "×" });
     del.setAttribute("aria-label", "删除 " + c.name);
-    del.onclick = async () => { await api("/api/clone?id=" + encodeURIComponent(c.id), "DELETE"); state.clones = await api("/api/clone"); await loadVoices(); };
-    return el("span", {}, c.name + "（" + c.seconds + " 秒）", del);
+    del.onclick = async () => {
+      const users = (state.chars || []).filter((x) => x.voice === "ref:" + c.id).map((x) => x.name);
+      if (!confirm(T("删除克隆音色") + "「" + c.name + "」？" + T("参考录音会从硬盘上删掉。") + (users.length ? "\n" + T("这些角色在用它，删了就不能用了：") + users.join("、") : ""))) return;
+      try { await api("/api/clone?id=" + encodeURIComponent(c.id), "DELETE"); }
+      catch (e) { $("msg").className = "msg"; $("msg").textContent = e.message; return; }
+      state.clones = await api("/api/clone"); await loadVoices();
+    };
+    return el("span", {}, el("span", { translate: false, textContent: c.name }), "（" + c.seconds + " 秒）", del);
   }));
 }
 $("clSave").onclick = async () => {
@@ -2650,7 +2866,7 @@ function renderDict(items) {
 }
 async function showReading() {
   const text = $("text").value.trim();
-  if (!text) { $("reading").textContent = ""; return; }
+  if (!text) { $("reading").textContent = "先在上面写一句，才能看读音。"; return; }
   try { $("reading").textContent = (await api("/api/reading", "POST", { text })).reading; } catch (e) { $("reading").textContent = e.message; }
 }
 $("readBtn").onclick = showReading;

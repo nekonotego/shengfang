@@ -448,7 +448,30 @@
     "导出失败": "Export failed",
     "草稿（空）": "Draft (empty)",
     "更新这个台词库": "Update this library",
-    "把改过的剧本并进当前台词库：只有改过的句子会变成需重做。要开一份新的，先在上面选「草稿」。": "Merges the edited script into this library: only changed lines are marked for redo. To start a new one, choose “Draft” above first.",
+    "先写个名字。": "Enter a name first.",
+    "先在上面写一句，才能看读音。": "Type a sentence above to see its reading.",
+    "关闭详情": "Close details",
+    "删除克隆音色": "Delete cloned voice",
+    "参考录音会从硬盘上删掉。": "The reference recording will be deleted from disk.",
+    "这些角色在用它，删了就不能用了：": "These characters use it and will stop working: ",
+    "原文不能是空的。要去掉这句，在剧本里删掉它再导入一次。": "The original text can't be empty. To drop this line, delete it from the script and import again.",
+    "原文换了声音，身份音频过期了：点「重做身份音频」，其他语言才会跟着变。": "The original voice changed, so the identity clip is out of date. Click “Remake identity clip” so the other languages follow.",
+    "另存为：": "Save as:",
+    "新建台词库：": "New library:",
+    "台词库正在生成，等它跑完再做身份音频": "The library is generating; make the identity clip after it finishes",
+    "另一个台词库正在生成，一次只能跑一个": "Another library is generating; only one can run at a time",
+    "台词改过了，之前的听写结果不算数": "The line was edited, so the earlier listening check no longer applies",
+    "已停止，已经生成的版本都留着。": "Stopped. Takes already made are kept.",
+    "开始时间（秒）": "Start time (seconds)",
+    "把改过的剧本并进当前台词库：只有改过的句子会变成需重做。要开一份新的，用 ⋯ 里的「新建台词库」。": "Merges the edited script into this library: only changed lines are marked for redo. To start a new one, use “New library” in the ⋯ menu.",
+    "服务器回了看不懂的内容": "The server sent an unreadable response",
+    "还没有音频。先去「试音」生成一些（台词库的音频在台词库里用「导出…」打包）。": "No audio yet. Generate some in Voice lab first (line-library audio is packaged with “Export…” in the library).",
+    "这种语言的台词清空了：下面是旧版本，连播和导出都会跳过。": "This language's text was cleared: these are old takes, skipped by playback and export.",
+    "选了「自己描述声音」：先在声音描述里写几句这个人的声音是什么样的。": "You chose “Describe the voice yourself”: first write a few words in the voice description about how this person sounds.",
+    "换视频": "Replace video",
+    "移除视频": "Remove video",
+    "生成好了，正在播放。": "Done. Playing it now.",
+    "这一类还没有素材。": "Nothing of this kind yet.",
     /* v0.3 多语言台词库 */
     "语言": "Languages",
     "加一种语言": "Add a language",
@@ -601,7 +624,6 @@
     "生成的语音会出现在这里，也会存进 outputs 文件夹。": "Generated speech shows up here and is saved in the outputs folder.",
     "还没有角色。生成一句满意的，在「刚生成的」或左下角「记录」里点「存成角色」。": "No characters yet. When a line sounds right, click “Save as character” under “Just generated” or in History (bottom left).",
     "还没有素材。先去「试音」或「台词库」做几条，做完会自动出现在这里。": "No clips yet. Make a few in Voice lab or the line library and they'll show up here.",
-    "还没有音频。先去「试音」或「台词库」生成一些。": "No audio yet. Generate some in Voice lab or the line library first."
   };
 
   var JA = {
@@ -653,7 +675,7 @@
 
     "语言与引擎": "言語とエンジン",
     "重新检测": "再検出",
-    "要朗读的文本": "読み上げる文片",
+    "要朗读的文本": "読み上げるテキスト",
     "/ 5000 字": "/ 5000 文字",
     "填入示例文本": "例文を入れる",
     "日语读音": "読みの確認",
@@ -684,7 +706,7 @@
     "音高": "音の高さ",
     "半音": "半音",
     "生成语音": "音声を生成",
-    "请先输入文本。": "まず文片を入力してください。",
+    "请先输入文本。": "まずテキストを入力してください。",
     "生成中…": "生成中…",
     "生成中": "生成中",
     "加载模型中…": "モデル読み込み中…",
@@ -738,7 +760,7 @@
     "保持原样": "そのまま",
     "32 bit 浮点": "32 bit 浮動小数点",
     "混成单声道": "モノラルにまとめる",
-    "统一响度": "ラウドナスを揃える",
+    "统一响度": "ラウドネスを揃える",
     "目标": "目標",
     "峰值上限": "ピーク上限",
     "淡入": "フェードイン",
@@ -1017,7 +1039,30 @@
     "导出失败": "書き出しに失敗しました",
     "草稿（空）": "下書き（空）",
     "更新这个台词库": "このセリフ帳を更新",
-    "把改过的剧本并进当前台词库：只有改过的句子会变成需重做。要开一份新的，先在上面选「草稿」。": "直した台本をこのセリフ帳に取り込みます。変わった行だけが再生成の対象になります。新しく始めるときは、先に上で「下書き」を選んでください。",
+    "先写个名字。": "先に名前を入力してください。",
+    "先在上面写一句，才能看读音。": "上に文を入力すると読みを表示できます。",
+    "关闭详情": "詳細を閉じる",
+    "删除克隆音色": "クローンした声を削除",
+    "参考录音会从硬盘上删掉。": "参照録音はディスクから削除されます。",
+    "这些角色在用它，删了就不能用了：": "次のキャラクターが使っていて、削除すると使えなくなります：",
+    "原文不能是空的。要去掉这句，在剧本里删掉它再导入一次。": "原文は空にできません。この行をなくすには、台本から消してもう一度読み込んでください。",
+    "原文换了声音，身份音频过期了：点「重做身份音频」，其他语言才会跟着变。": "原文の声が変わったため、基準音声が古くなっています。「基準音声を作り直す」を押すと、ほかの言語も追従します。",
+    "另存为：": "別名で保存：",
+    "新建台词库：": "新しいセリフ帳：",
+    "台词库正在生成，等它跑完再做身份音频": "セリフ帳を生成中です。終わってから基準音声を作ってください",
+    "另一个台词库正在生成，一次只能跑一个": "別のセリフ帳を生成中です。一度に 1 つしか実行できません",
+    "台词改过了，之前的听写结果不算数": "セリフが変わったため、前の聞き取り結果は無効です",
+    "已停止，已经生成的版本都留着。": "停止しました。作成済みのテイクは残っています。",
+    "开始时间（秒）": "開始時刻（秒）",
+    "把改过的剧本并进当前台词库：只有改过的句子会变成需重做。要开一份新的，用 ⋯ 里的「新建台词库」。": "直した台本をこのセリフ帳に取り込みます。変わった行だけが再生成の対象になります。新しく始めるときは ⋯ メニューの「新しいセリフ帳」を使ってください。",
+    "服务器回了看不懂的内容": "サーバーから読み取れない応答が返りました",
+    "还没有音频。先去「试音」生成一些（台词库的音频在台词库里用「导出…」打包）。": "音声がまだありません。先に「試し録り」で生成してください（セリフ帳の音声はセリフ帳の「書き出す…」でまとめます）。",
+    "这种语言的台词清空了：下面是旧版本，连播和导出都会跳过。": "この言語のセリフは消されています。下は古いテイクで、連続再生と書き出しでは飛ばします。",
+    "选了「自己描述声音」：先在声音描述里写几句这个人的声音是什么样的。": "「声を自分で説明する」を選んでいます。先に声の説明欄に、この人の声の特徴を書いてください。",
+    "换视频": "動画を差し替え",
+    "移除视频": "動画を外す",
+    "生成好了，正在播放。": "生成しました。再生しています。",
+    "这一类还没有素材。": "この種類の素材はまだありません。",
     /* v0.3 多语言台词库 */
     "语言": "言語",
     "加一种语言": "言語を追加",
@@ -1170,7 +1215,6 @@
     "生成的语音会出现在这里，也会存进 outputs 文件夹。": "生成した音声はここに表示され、outputs フォルダにも保存されます。",
     "还没有角色。生成一句满意的，在「刚生成的」或左下角「记录」里点「存成角色」。": "キャラクターはまだありません。気に入った音声ができたら「生成したばかり」か左下の「履歴」で「キャラクターとして保存」を押してください。",
     "还没有素材。先去「试音」或「台词库」做几条，做完会自动出现在这里。": "素材がまだありません。「試し録り」か「セリフ帳」でいくつか作ると、ここに表示されます。",
-    "还没有音频。先去「试音」或「台词库」生成一些。": "音声がまだありません。先に「試し録り」か「セリフ帳」で生成してください。"
   };
 
   /* 夹着数字的拼接串没法整串当键（「语音 · 7.4s」里的秒数每次都不一样），
@@ -1178,6 +1222,7 @@
      命中的规则都跑一遍，因为一个串里可能有好几段中文。
      替换完就不再含中文，所以反复跑也不会出错。 */
   var PATTERNS = [
+    [/^生成 1 句$/,              { en: "Generate 1 line", ja: "1 行を生成" }],
     [/^生成 (\d+) 句$/,          { en: "Generate $1 lines", ja: "$1 行を生成" }],
     [/^试听第 (\d+) 版$/,        { en: "Play take $1", ja: "テイク $1 を試聴" }],
     [/^第 (\d+) 版$/,            { en: "Take $1", ja: "テイク $1" }],
@@ -1247,6 +1292,24 @@
                          { en: "First generate and pick at least one line (3 s or longer) for “$1”, then lock the voice.",
                            ja: "先に「$1」のセリフを 1 行以上（3 秒以上）生成して決定してから、声を固定してください。" }],
 
+    [/（「只看」选「已从剧本删除」可以看到）/, { en: " (pick “Removed from script” under Show only)", ja: "（絞り込みで「台本から削除」を選ぶと見られます）" }],
+    [/。跳过 (\d+) 处：/, { en: ". Skipped $1: ", ja: "。スキップ $1 件：" }],
+    [/^导出了 (\d+) 个音频。/, { en: "Exported $1 audio files. ", ja: "$1 件の音声を書き出しました。" }],
+    [/没导出 (\d+) 个，原因写在 zip 里的「导出说明.txt」。/, { en: "$1 not exported; the reasons are in 导出说明.txt inside the zip.", ja: "$1 件は書き出していません。理由は zip 内の「导出说明.txt」にあります。" }],
+    [/^「(.*)」（([\d.]+) 秒处）的音频文件已经不在了，先把这段从时间轴移除。$/, { en: "The audio file for “$1” (at $2 s) is gone. Remove that clip from the timeline first.", ja: "「$1」（$2 秒の位置）の音声ファイルが見つかりません。先にそのクリップをタイムラインから外してください。" }],
+    [/^「(.*)」不是视频文件。$/, { en: "“$1” is not a video file.", ja: "「$1」は動画ファイルではありません。" }],
+    [/^已删除台词库「(.*)」。$/, { en: "Deleted library “$1”.", ja: "セリフ帳「$1」を削除しました。" }],
+    [/^已套用角色「(.*)」的语言、声音和参数。改声音或换语言就会取消角色。$/, { en: "Applied character “$1”: its language, voice and settings. Changing the voice or language drops the character.", ja: "キャラクター「$1」の言語・声・設定を適用しました。声か言語を変えるとキャラクターは外れます。" }],
+    [/^已存成角色「(.*)」$/, { en: "Saved as character “$1”", ja: "キャラクター「$1」として保存済み" }],
+    [/^服务器出错了（(\d+)），详情见 app_log.txt$/, { en: "Server error ($1); see app_log.txt for details", ja: "サーバーエラー（$1）。詳しくは app_log.txt を見てください" }],
+    [/^输入不对：/, { en: "Invalid input: ", ja: "入力が正しくありません：" }],
+    [/(.+) 还没有身份音频，原文以外的语言这次先跳过了。/, { en: "$1 has no identity clip yet, so languages other than the original were skipped this time. ", ja: "$1 には基準音声がないため、原文以外の言語は今回スキップしました。" }],
+    [/ 句没有译文，不会导出/, { en: " lines have no translation and will not be exported", ja: " 行は訳文がないため書き出しません" }],
+    [/^这些角色还没选声音：(.*)$/, { en: "These characters have no voice yet: $1", ja: "次のキャラクターはまだ声が選ばれていません：$1" }],
+    [/^已经有叫「(.*)」的角色了，换个名字$/, { en: "There is already a character named “$1”; pick another name", ja: "「$1」という名前のキャラクターはすでにあります。別の名前にしてください" }],
+    [/^这个克隆音色是台词库里某个角色的身份音频，不能在这里删$/, { en: "This cloned voice is a character's identity clip in a line library, so it can't be deleted here", ja: "このクローン音声はセリフ帳のキャラクターの基準音声なので、ここでは削除できません" }],
+    [/^还没有生成好的版本，先生成再校对$/, { en: "No takes yet. Generate first, then check.", ja: "まだテイクがありません。先に生成してから校正してください。" }],
+    [/^ID (.+)（(.+)）：台词库里没有这句，译文没导入$/, { en: "ID $1 ($2): not in the library, translation not imported", ja: "ID $1（$2）：セリフ帳にない行なので訳文は読み込んでいません" }],
     /* 下面这些带数字，是计数和时长拼出来的。只在数字旁边匹配，
        免得把正文里单独的"个""段"也改掉。 */
     [/(\d)\s*秒/g,       { en: "$1 s",           ja: "$1 秒" }],
@@ -1260,7 +1323,7 @@
     [/耗时\s*/g,          { en: "took ",          ja: "所要 " }],
     /* 导出文件名预览的兜底词。两个字，低于子串替换的三字门槛，
        所以单独列一条。 */
-    [/台词/g,            { en: "line",           ja: "台詞" }]
+    [/(^|[_\-])台词(?=[_\-.]|$)/g, { en: "$1line", ja: "$1台詞" }]
   ];
 
   var DICTS = { zh: null, en: EN, ja: JA };
@@ -1269,6 +1332,8 @@
   var origText = new WeakMap();   // 文字节点 -> 原文
   var origAttr = new WeakMap();   // 元素 -> {属性: 原值}
 
+  // 两个字的词一般不做子串替换（会在词语中间乱命中），这几个不会撞、又常常夹在长句里
+  var SHORT_OK = { "显卡": 1, "内置": 1, "种子": 1 };
   var SUBS = null;
   function buildSubs() {
     SUBS = {};
@@ -1278,7 +1343,7 @@
       var list = [];
       for (var k in d) {
         // 三个字以上才参与子串替换；译文和原文相同的跳过（替了也没变化）
-        if (k.length >= 3 && d[k] !== k) list.push([k, d[k]]);
+        if ((k.length >= 3 || SHORT_OK[k]) && d[k] !== k) list.push([k, d[k]]);
       }
       list.sort(function (a, b) { return b[0].length - a[0].length; });
       SUBS[lang] = list;
@@ -1286,6 +1351,14 @@
   }
 
   function dict() { return DICTS[cur] || null; }
+
+  // 给 prompt() / confirm() 这类不在页面里的文字用：和页面上的文字走同一套翻译
+  function t(s) {
+    if (cur === "zh" || !s) return s;
+    var tmp = document.createTextNode(s);
+    swapText(tmp);
+    return tmp.nodeValue;
+  }
 
   function swapText(node) {
     var had = origText.has(node);
@@ -1336,10 +1409,12 @@
     for (var i = 0; i < ATTRS.length; i++) {
       var a = ATTRS[i];
       if (!el.hasAttribute(a)) continue;
-      var base;
-      if (saved && a in saved) {
+      var base, now = el.getAttribute(a);
+      if (saved && a in saved && (now === saved[a] || now === saved["\u0000" + a])) {
         base = saved[a];
       } else {
+        // 页面自己把属性改了（比如 title 清空、换成别的提示）：以新值为准，别把旧原文翻译了写回去
+        if (saved) { delete saved[a]; delete saved["\u0000" + a]; }
         base = el.getAttribute(a);
         if (!/[一-鿿]/.test(base)) continue;
         if (!saved) { saved = {}; origAttr.set(el, saved); }
@@ -1348,19 +1423,32 @@
       var d = dict();
       var hit = d && Object.prototype.hasOwnProperty.call(d, base.trim()) ? d[base.trim()] : null;
       var want = hit === null ? base : hit;
+      saved["\u0000" + a] = want;
       // 值没变就别写：setAttribute 即使写入相同的值也会触发 observer，
       // 而 observer 又会回到这里，不加这个判断就自己把自己转起来了。
       if (el.getAttribute(a) !== want) el.setAttribute(a, want);
     }
   }
 
+  // translate="no" 的元素里是用户写的东西（台词、角色名、台词库名……）：只翻界面，不碰内容。
+  // 子串替换不分场合，不跳过的话「这个台词库」里的「台词」都会被换掉。
+  function userContent(n) {
+    var e = n.nodeType === 1 ? n : n.parentElement;
+    return !!(e && e.closest && e.closest('[translate="no"]'));
+  }
+
   function walk(root) {
+    if (userContent(root)) return;
     if (root.nodeType === 3) { swapText(root); return; }
     if (root.nodeType !== 1) return;
     var tag = root.tagName;
     if (tag === "SCRIPT" || tag === "STYLE") return;
     swapAttrs(root);
-    var it = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+    var it = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, {
+      acceptNode: function (x) {
+        return x.nodeType === 1 && x.getAttribute("translate") === "no" ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
+      }
+    });
     var n;
     while ((n = it.nextNode())) {
       if (n.nodeType === 3) {
@@ -1391,6 +1479,7 @@
     if (cur === "zh") return;
     for (var i = 0; i < muts.length; i++) {
       var m = muts[i];
+      if (userContent(m.target)) continue;
       if (m.type === "characterData") { swapText(m.target); continue; }
       // 属性也要盯：placeholder 这类是 JS 动态设的，只看 childList 的话
       // 那些提示会一直留在中文
@@ -1410,6 +1499,7 @@
   window.SF_I18N = {
     apply: apply,
     current: function () { return cur; },
+    t: t,
     langs: [["zh", "中文"], ["en", "English"], ["ja", "日本語"]],
     start: start
   };
