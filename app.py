@@ -35,6 +35,7 @@ import numpy as np
 import soundfile as sf
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -92,6 +93,16 @@ WORKERS = {
         "cmd": [str(ROOT / "tts_worker.py"), "--engine", "align"], "files": [],
     },
 }
+
+# 同一台电脑上开两份声坊（比如测试版和正式版装在不同文件夹）时，引擎端口会撞：
+# 两边的令牌不同，会互相把对方的引擎当成"上次留下的"停掉。用这个变量把整组端口挪开。
+try:
+    _PORT_SHIFT = int(os.environ.get("SHENGFANG_WORKER_PORT_BASE", "7862")) - 7862
+except ValueError:
+    _PORT_SHIFT = 0
+if 0 < 7862 + _PORT_SHIFT < 65000:
+    for _w in WORKERS.values():
+        _w["port"] += _PORT_SHIFT
 
 for _n in MOCK & {"qwen", "irodori", "chatterbox", "cosyvoice", "align"}:
     WORKERS[_n]["python"] = Path(sys.executable)
@@ -179,6 +190,13 @@ def _hostname(value: str) -> str:
     return value.rsplit(":", 1)[0] if value.count(":") == 1 else value
 
 
+@app.exception_handler(RequestValidationError)
+async def _bad_input(request: Request, exc: RequestValidationError):
+    # 默认的处理会把原始输入（可能是 NaN、无穷）原样放进回应，JSON 编不出来就变成 500
+    errs = [{"loc": list(e.get("loc", [])), "msg": str(e.get("msg", ""))} for e in exc.errors()]
+    return JSONResponse({"detail": errs}, status_code=422)
+
+
 @app.middleware("http")
 async def _guard(request: Request, call_next):
     if _hostname(request.headers.get("host", "")) not in LOCAL_HOSTS:
@@ -188,7 +206,11 @@ async def _guard(request: Request, call_next):
         return JSONResponse({"detail": "不接受来自其他网页的请求"}, status_code=403)
     if request.method not in SAFE_METHODS and request.headers.get(CLIENT_HEADER) != "1":
         return JSONResponse({"detail": "缺少 X-Shengfang 请求头"}, status_code=403)
-    return await call_next(request)
+    resp = await call_next(request)
+    # 不许别的网页用 iframe 把声坊嵌进去（点击劫持：iframe 里的页面自己就带 X-Shengfang）
+    resp.headers["X-Frame-Options"] = "DENY"
+    resp.headers["Content-Security-Policy"] = "frame-ancestors 'none'"
+    return resp
 _kokoro = None
 _ja_g2p = None
 
@@ -676,6 +698,12 @@ def _mark_serving():
     _serving["on"] = True
 
 
+@app.on_event("shutdown")
+def _on_shutdown():
+    # 被 SIGTERM 正常停掉时也收掉引擎（只靠 atexit，有的启动方式下引擎会变成孤儿进程）
+    _stop_workers()
+
+
 @atexit.register
 def _stop_workers():
     for name, proc in list(_procs.items()):
@@ -735,11 +763,18 @@ def reap_stale_workers(names=None) -> list:
             # （v0.3 实测：后台声坊在切换引擎时无声无息地消失）。
             alive_python = "tts_worker.py" in _cmdline(pid)
         else:
+            # 同样核对命令行：pid 被回收给了别的程序就不能动它
             try:
-                os.kill(pid, 0)
-                alive_python = True
+                cmd = Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ").decode("utf-8", "replace")
             except OSError:
-                alive_python = False
+                cmd = ""
+            if not cmd and sys.platform == "darwin":
+                try:
+                    cmd = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True,
+                                         text=True, timeout=5).stdout
+                except (OSError, subprocess.SubprocessError):
+                    cmd = ""
+            alive_python = "tts_worker.py" in cmd
         if alive_python:
             print(f"[reap] 收掉残留的 {name} 引擎进程 pid {pid}", flush=True)
             try:
@@ -937,6 +972,8 @@ def put_character(req: CharacterRequest):
     data = req.model_dump()
     data["name"] = name
     data["id"] = req.id or uuid.uuid4().hex[:10]
+    if any(c["name"] == name and c["id"] != data["id"] for c in load_characters()):
+        raise HTTPException(400, f"已经有叫「{name}」的角色了，换个名字")
     data["created"] = time.strftime("%Y-%m-%d %H:%M")
     with _lock:
         items = [c for c in load_characters() if c["id"] != data["id"]]
@@ -990,6 +1027,9 @@ def generate_one(req: TTSRequest) -> dict:
             if key not in PRESET_BY_KEY:
                 raise HTTPException(400, "没有这个预置音色")
             desc = PRESET_BY_KEY[key][{"ja": 3, "zh": 2}.get(lang, 4)]   # 其余语言用英文描述
+            # 老版本存的角色，instruct 里已经带了预置描述：别再拼一遍（每生成一次就多叠一遍，声音就变了）
+            while instruct.startswith(desc):
+                instruct = instruct[len(desc):].strip()
             voice, instruct = ("design" if engine == "qwen" else "custom"), (desc + " " + instruct).strip()
         # 没指定就现掷一个并记下来——这样任何一条生成结果事后都能被"固定"成角色
         seed = req.seed if req.seed is not None else random.randrange(1, 2 ** 31)
@@ -1013,8 +1053,10 @@ def generate_one(req: TTSRequest) -> dict:
         item = {
             "id": r["file"].rsplit("-", 1)[1][:-4], "kind": "tts", "file": r["file"], "text": text,
             "seed": seed, "character": character["name"] if character else "",
-            "character_id": req.character, "instruct": instruct, "lang": req.lang,
-            "voice": req.voice, "speed": req.speed, "duration": r["seconds"],
+            # instruct 只记用户自己写的那部分：存成角色时不能把预置描述也存进去
+            "character_id": req.character, "instruct": req.instruct.strip(), "lang": req.lang,
+            "voice": req.voice, "speed": req.speed, "pitch": req.pitch,
+            "cfg_speaker": req.cfg_speaker, "cfg_caption": req.cfg_caption, "duration": r["seconds"],
             "took": round(time.time() - started, 1), "created": time.strftime("%Y-%m-%d %H:%M"),
         }
         if not req.no_history:
@@ -1166,7 +1208,7 @@ SETUP_NOTES = {
                  "语气指示里可以写「用四川话」「语速稍快」这类要求。\n"
                  "它和其他引擎的区别：没有内置音色，声音完全由一段参考音频决定。"
                  "本程序已经接好仓库自带的一段中文女声，所以装完就能直接生成；"
-                 "要做自己的角色，到克隆页上传 5–10 秒干净录音，存成角色之后"
+                 "要做自己的角色，在「试音」页的「克隆音色」里上传 5–10 秒干净录音，存成角色之后"
                  "同一个角色每次都是同一个声音。",
     "chatterbox": "Chatterbox，英语主力（Resemble AI，MIT）。官方盲测里胜过 ElevenLabs，"
                   "5–10 秒录音就能克隆。输出带听不见的 PerTh 水印，用来标明这是 AI 生成的。",
@@ -1334,6 +1376,12 @@ def clone_add(req: CloneRequest):
 
 
 @app.delete("/api/clone")
+def clone_delete_api(id: str):
+    if _identity_in_use(id):          # 台词库的身份音频：删了其他语言就全都生成不了、已有的版本也对不上
+        raise HTTPException(409, "这个克隆音色是台词库里某个角色的身份音频，不能在这里删")
+    return clone_delete(id)
+
+
 def clone_delete(id: str):
     with _lock:
         items = load_clones()
@@ -1415,6 +1463,37 @@ def history():
     return load_history()
 
 
+@app.get("/api/script-takes")
+def script_takes():
+    """各台词库里选定的版本，给对轨的素材列表和「导出片段」用。
+    台词库生成时不进「记录」（太多了会把试音的记录淹掉），但对轨和导出片段要能用到它们。"""
+    out = []
+    for f in sorted(SCRIPTS.glob("*.json")):
+        try:
+            lib = load_script(f.stem)
+        except HTTPException:
+            continue
+        name = "草稿" if f.stem == SCRIPT_DRAFT else lib.get("name") or f.stem
+        for ln in lib["lines"]:
+            if ln.get("removed"):
+                continue
+            for L in lib.get("languages") or []:
+                v = slib.view(lib, ln, L)
+                pk = v["pick"]
+                if not v["text"] or not isinstance(pk, int) or not 0 <= pk < len(v["takes"]):
+                    continue
+                t = v["takes"][pk]
+                if not out_path(t.get("file", "")):
+                    continue
+                out.append({"id": f"{f.stem}|{ln['id']}|{L}", "kind": "line", "file": t["file"],
+                            "text": check_text(v["text"]),          # [0.5s] 是给生成用的，不进素材名和文件名
+                            "character": ln.get("speaker", ""), "lang": L, "duration": t.get("duration") or 0,
+                            "script": name, "line_id": ln["id"]})
+                if len(out) >= 3000:
+                    return out
+    return out
+
+
 @app.delete("/api/history/{item_id}")
 def delete(item_id: str):
     with _lock:
@@ -1431,7 +1510,11 @@ def delete(item_id: str):
 # 预览时跟画面同步，最后导出一条混好的音轨，有 ffmpeg 的话顺带封回视频里。
 
 VIDEO = ROOT / "video"
-_BADNAME = re.compile(r"[^0-9A-Za-z._\-\u4e00-\u9fff]")
+# 文件名里留下任何文字的字母和数字（假名、韩文、拉丁扩展都算，\w 在 Python 里认 Unicode），
+# 只把路径符号、空格和 Windows 不认的 <>:"/\|?* 之类换成下划线。
+# 之前只认英文和汉字：「オープニング」「오프닝」整个被吃掉，成了「名字不能为空」，
+# 「第1話 オープニング」和「第1話 エンディング」落到同一个文件，后存的静默覆盖先存的。
+_BADNAME = re.compile(r"[^\w.\-]")
 
 
 def safe_name(name: str) -> str:
@@ -1450,7 +1533,8 @@ def video_path(name: str):
 async def upload_video(request: Request, name: str = "video.mp4"):
     """把视频复制进工程里。边收边写，不整个读进内存——视频可能有好几个 G。"""
     VIDEO.mkdir(exist_ok=True)
-    stem = safe_name(name)
+    # 前面加时间和随机数：两个工程用了同名的视频文件，不会互相把对方的视频换掉
+    stem = time.strftime("%Y%m%d-%H%M%S-") + secrets.token_hex(2) + "-" + safe_name(name)
     dest = (VIDEO / stem).resolve()
     # 净化之后仍然可能是 "." ".." 这种落不成文件的名字，
     # 直接写会抛 IsADirectoryError/PermissionError 变成 500。
@@ -1534,15 +1618,15 @@ def resample_linear(a, src: int, dst: int):
     return np.interp(np.linspace(0, len(a) - 1, n), np.arange(len(a)), a).astype("float32")
 
 
-class Clip(BaseModel):
+class Clip(BaseModel):                 # 范围限死：NaN / 无穷会让混音报 500 或写出几百 MB 的文件
     file: str
-    start: float = 0.0
-    gain: float = 1.0
+    start: float = Field(0.0, ge=0.0, le=7200.0, allow_inf_nan=False)
+    gain: float = Field(1.0, ge=0.0, le=4.0, allow_inf_nan=False)
 
 
 class TimelineRequest(BaseModel):
-    clips: list[Clip]
-    duration: float | None = None
+    clips: list[Clip] = Field(..., max_length=500)
+    duration: float | None = Field(None, gt=0.0, le=7200.0, allow_inf_nan=False)
     video: str | None = None
     title: str = "对轨"
 
@@ -1594,11 +1678,17 @@ def mux_video(video_name: str, wav_name: str):
         return None, "没找到 ffmpeg，所以只导出了音轨。装上 ffmpeg（并加进 PATH）之后就能直接导出带声音的视频。"
     src = video_path(video_name)
     out_name = f"{src.stem}-配音-{uuid.uuid4().hex[:6]}.mp4"
-    cmd = [ff, "-y", "-i", str(src), "-i", str(OUT / wav_name),
-           "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
-           "-shortest", str(VIDEO / out_name)]
-    p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                       text=True, encoding="utf-8", errors="replace", timeout=3600)
+    base = [ff, "-y", "-i", str(src), "-i", str(OUT / wav_name)]
+    tail = ["-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest", str(VIDEO / out_name)]
+    # 视频自带声音（环境音、音乐）时和配音混在一起，别把原声丢掉；没有原声就只放配音
+    mixed = base + ["-filter_complex", "[0:a:0][1:a:0]amix=inputs=2:duration=longest:normalize=0[a]",
+                    "-map", "0:v:0", "-map", "[a]"] + tail
+    dub_only = base + ["-map", "0:v:0", "-map", "1:a:0"] + tail
+    run = lambda c: subprocess.run(c, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                   text=True, encoding="utf-8", errors="replace", timeout=3600)
+    p = run(mixed)
+    if p.returncode != 0:            # 多半是视频本身没有声音轨
+        p = run(dub_only)
     if p.returncode != 0:
         return None, "ffmpeg 封装失败：" + (p.stdout or "")[-400:]
     return out_name, None
@@ -1677,12 +1767,25 @@ def load_project(name: str):
 def save_project(req: ProjectRequest):
     PROJECTS.mkdir(exist_ok=True)
     f = project_file(req.file or req.name)
+    if not req.file:
+        # 两个不同的名字净化后撞成同一个文件名（「a/b」和「a?b」）：后来的那个换个文件，不覆盖
+        n = 2
+        while f.exists() and _stored_name(f) not in (None, req.name):
+            f = f.with_name(f"{f.stem.rsplit('-', 1)[0] if n > 2 else f.stem}-{n}.json")
+            n += 1
     data = {"name": req.name, "clips": req.clips, "video": req.video,
             "duration": req.duration, "saved": time.strftime("%Y-%m-%d %H:%M")}
     tmp = f.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
     os.replace(tmp, f)      # 原子写：存到一半断电也不会留下半个工程
     return {"ok": True, "file": f.stem, "saved": data["saved"]}
+
+
+def _stored_name(f) -> str | None:
+    try:
+        return json.loads(f.read_text(encoding="utf-8")).get("name")
+    except (OSError, ValueError):
+        return None
 
 
 @app.delete("/api/project/{name}")
@@ -1750,24 +1853,106 @@ import audio_post as apx
 
 # 各引擎的导入要求。单声道是 UE5/Unity 做 3D 衰减的前提：立体声素材不会被空间化。
 EXPORT_PRESETS = {
-    "ue5": {"rate": 48000, "bits": 16, "mono": True, "lufs": -16.0,
+    "ue5": {"rate": 48000, "bits": 16, "mono": True, "lufs": -16.0, "peak": -1.0, "trim": True, "fade_in": 0, "fade_out": 10,
             "label": "Unreal Engine 5",
             "note": "48 kHz / 16-bit PCM / 单声道。要做 3D 衰减就必须单声道，立体声素材 UE 不会空间化。"},
-    "unity": {"rate": 48000, "bits": 16, "mono": True, "lufs": -16.0,
+    "unity": {"rate": 48000, "bits": 16, "mono": True, "lufs": -16.0, "peak": -1.0, "trim": True, "fade_in": 0, "fade_out": 10,
               "label": "Unity",
               "note": "48 kHz / 16-bit PCM / 单声道。"},
-    "wwise": {"rate": 48000, "bits": 24, "mono": False, "lufs": -16.0,
+    "wwise": {"rate": 48000, "bits": 24, "mono": False, "lufs": -16.0, "peak": -1.0, "trim": True, "fade_in": 0, "fade_out": 10,
               "label": "Wwise",
               "note": "48 kHz / 24-bit，声道保持原样。压缩交给 Wwise 自己做，所以源文件给足精度。"},
-    "fmod": {"rate": 48000, "bits": 24, "mono": False, "lufs": -16.0,
+    "fmod": {"rate": 48000, "bits": 24, "mono": False, "lufs": -16.0, "peak": -1.0, "trim": True, "fade_in": 0, "fade_out": 10,
              "label": "FMOD",
              "note": "48 kHz / 24-bit，声道保持原样。"},
-    "raw": {"rate": 0, "bits": 0, "mono": False, "lufs": None,
+    # 原样：真的什么都不动（首尾静音、淡出也不做）
+    "raw": {"rate": 0, "bits": 0, "mono": False, "lufs": None, "peak": -1.0, "trim": False, "fade_in": 0, "fade_out": 0,
             "label": "原样",
             "note": "不改采样率、不改位深、不动响度，只按命名规则打包。"},
 }
 
 SUBTYPE = {16: "PCM_16", 24: "PCM_24", 32: "FLOAT"}
+
+# zip 里的说明文件：按界面语言写（文件名也是）。拿到 zip 的人不一定看得懂中文。
+NOTE_FILE = {"zh": "导出说明.txt", "en": "export-notes.txt", "ja": "書き出し説明.txt"}
+NOTE = {
+    "en": {"声坊台词库导出：": "Shengfang line library export: ", "声坊导出：": "Shengfang export: ",
+           "共 {n} 个音频。文件名就是台词 ID。": "{n} audio files. File names are the line IDs.",
+           "没有导出的句子：": "Lines not exported:",
+           "这些句子导出了，但听写校对标了「可能念错」，建议再听一下：": "Exported, but the listening check flagged these as possibly misread; give them another listen:",
+           "每句旁边有同名的 .srt、.vtt（字幕）和 .json（时间表：逐字时间和口型 A I U E O N）。":
+               "Each line has .srt and .vtt subtitles and a .json timing file (per-character timing and mouth shapes A I U E O N) next to it.",
+           "没装「对齐与校对」组件，字幕是整句一条，时间表里没有逐字时间和口型。":
+               "The Align and check component isn't installed, so subtitles are one cue per line and the timing file has no per-character timing or mouth shapes.",
+           "这些句子没对齐上，退回整句字幕：": "These lines couldn't be aligned and fell back to whole-line subtitles:",
+           "（参数手动改过，以下面为准）": " (settings changed by hand; the values below apply)",
+           "采样率": "Sample rate", "位深": "Bit depth", "声道": "Channels", "响度": "Loudness",
+           "淡入/淡出": "Fade in/out", "首尾静音": "Leading/trailing silence", "保持原样": "unchanged",
+           "单声道": "mono", "不处理": "not adjusted", "上限": "ceiling", "掐掉": "trimmed", "保留": "kept",
+           "共 {n} 个文件。": "{n} files.", "逐个文件做了什么：": "What was done to each file:",
+           "响度按 ITU-R BS.1770-4 测量（K 加权 + 门限），真峰值按 4 倍过采样估计。":
+               "Loudness measured per ITU-R BS.1770-4 (K-weighted, gated); true peak estimated with 4x oversampling.",
+           "音频文件找不到了": "audio file is missing", "听写出来是": "heard as",
+           "待生成": "not generated", "需重做": "needs redo", "未选定": "no take picked", "已选定": "picked",
+           "已从剧本删除": "removed from script", "没有译文": "no translation", "找不到，跳过": "not found, skipped",
+           "没导出": "not exported"},
+    "ja": {"声坊台词库导出：": "声坊 セリフ帳の書き出し：", "声坊导出：": "声坊 書き出し：",
+           "共 {n} 个音频。文件名就是台词 ID。": "音声 {n} 件。ファイル名はセリフ ID です。",
+           "没有导出的句子：": "書き出していない行：",
+           "这些句子导出了，但听写校对标了「可能念错」，建议再听一下：": "書き出しましたが、聞き取り校正で読み間違いの疑いがある行です。もう一度聞いてください：",
+           "每句旁边有同名的 .srt、.vtt（字幕）和 .json（时间表：逐字时间和口型 A I U E O N）。":
+               "各行の横に同じ名前の .srt・.vtt（字幕）と .json（タイミング表：文字ごとの時間と口の形 A I U E O N）があります。",
+           "没装「对齐与校对」组件，字幕是整句一条，时间表里没有逐字时间和口型。":
+               "「アラインと校正」コンポーネントが入っていないため、字幕は 1 行 1 つで、タイミング表に文字ごとの時間と口の形はありません。",
+           "这些句子没对齐上，退回整句字幕：": "アラインできず、1 行まとめての字幕にした行：",
+           "（参数手动改过，以下面为准）": "（設定を手動で変更。下の値が実際の設定です）",
+           "采样率": "サンプリングレート", "位深": "ビット深度", "声道": "チャンネル", "响度": "ラウドネス",
+           "淡入/淡出": "フェードイン/アウト", "首尾静音": "前後の無音", "保持原样": "そのまま",
+           "单声道": "モノラル", "不处理": "調整なし", "上限": "上限", "掐掉": "カット", "保留": "そのまま",
+           "共 {n} 个文件。": "全 {n} ファイル。", "逐个文件做了什么：": "ファイルごとの処理：",
+           "响度按 ITU-R BS.1770-4 测量（K 加权 + 门限），真峰值按 4 倍过采样估计。":
+               "ラウドネスは ITU-R BS.1770-4（K 特性・ゲート付き）で測定、トゥルーピークは 4 倍オーバーサンプリングで推定しています。",
+           "音频文件找不到了": "音声ファイルが見つかりません", "听写出来是": "聞き取り結果",
+           "待生成": "未生成", "需重做": "要再生成", "未选定": "未決定", "已选定": "決定済み",
+           "已从剧本删除": "台本から削除", "没有译文": "訳文なし", "找不到，跳过": "見つからないためスキップ",
+           "没导出": "書き出していません"},
+}
+PRESET_TEXT = {   # 预设的名字和说明（界面那边由 i18n.js 翻，zip 说明在这里翻）
+    "en": {"原样": "As is",
+           "48 kHz / 16-bit PCM / 单声道。要做 3D 衰减就必须单声道，立体声素材 UE 不会空间化。":
+               "48 kHz / 16-bit PCM / mono. 3D attenuation needs mono; UE won't spatialise stereo assets.",
+           "48 kHz / 16-bit PCM / 单声道。": "48 kHz / 16-bit PCM / mono.",
+           "48 kHz / 24-bit，声道保持原样。压缩交给 Wwise 自己做，所以源文件给足精度。":
+               "48 kHz / 24-bit, channels unchanged. Wwise does its own compression, so the sources keep full precision.",
+           "48 kHz / 24-bit，声道保持原样。": "48 kHz / 24-bit, channels unchanged.",
+           "不改采样率、不改位深、不动响度，只按命名规则打包。": "Sample rate, bit depth and loudness untouched; files are only renamed and packed."},
+    "ja": {"原样": "そのまま",
+           "48 kHz / 16-bit PCM / 单声道。要做 3D 衰减就必须单声道，立体声素材 UE 不会空间化。":
+               "48 kHz / 16-bit PCM / モノラル。3D の距離減衰にはモノラルが必要で、ステレオ素材は UE で立体化されません。",
+           "48 kHz / 16-bit PCM / 单声道。": "48 kHz / 16-bit PCM / モノラル。",
+           "48 kHz / 24-bit，声道保持原样。压缩交给 Wwise 自己做，所以源文件给足精度。":
+               "48 kHz / 24-bit、チャンネルはそのまま。圧縮は Wwise に任せるので、元ファイルは精度を落としません。",
+           "48 kHz / 24-bit，声道保持原样。": "48 kHz / 24-bit、チャンネルはそのまま。",
+           "不改采样率、不改位深、不动响度，只按命名规则打包。": "サンプリングレート・ビット深度・ラウドネスは変えず、命名ルールどおりにまとめるだけです。"},
+}
+
+
+def note_lang(lang: str) -> str:
+    return lang if lang in NOTE_FILE else "zh"
+
+
+def nt(lang: str, key: str, **kw) -> str:
+    """说明文件的一句话。中文是原文；别的语言查表，查不到就用中文。"""
+    s = (NOTE.get(lang) or {}).get(key) or (PRESET_TEXT.get(lang) or {}).get(key) or key
+    return s.format(**kw) if kw else s
+
+
+def nt_reason(lang: str, text: str) -> str:
+    """跳过原因里的固定短语（状态名、「音频文件找不到了」……）换成对应语言。"""
+    for k, v in sorted((NOTE.get(lang) or {}).items(), key=lambda kv: -len(kv[0])):
+        if len(k) >= 2 and "{" not in k:
+            text = text.replace(k, v)
+    return text.replace("：", ": ").replace("「", "“").replace("」", "”") if lang == "en" else text
 
 
 def out_path(name: str):
@@ -1867,13 +2052,14 @@ class ExportRequest(BaseModel):
     rate: int | None = None            # 不填就用 preset 的
     bits: int | None = None
     mono: bool | None = None
-    lufs: float | None = -16.0
+    lufs: float | None = Field(-16.0, ge=-40.0, le=0.0)   # -99 这种会导出一堆近乎静音的文件
     peak: float = Field(-1.0, ge=-12.0, le=0.0)
     fade_in: float = Field(0.0, ge=0.0, le=5000.0)
     fade_out: float = Field(10.0, ge=0.0, le=5000.0)   # 默认给 10ms，掐掉结尾的爆音
     trim: bool = True
     pattern: str = Field("{index}_{character}_{name}", max_length=200)
     start: int = Field(1, ge=0, le=99999)
+    ui_lang: str = "zh"                # zip 里的说明文件用哪种语言写
 
 
 def prepare_export(p, *, mono, trim, rate, lufs, peak, fade_in, fade_out, bits, info=None):
@@ -1906,8 +2092,16 @@ def prepare_export(p, *, mono, trim, rate, lufs, peak, fade_in, fade_out, bits, 
     if fade_in or fade_out:
         audio = apx.fade(audio, sr, fade_in, fade_out)
 
-    # 位深：PCM 要先夹住，否则溢出会绕回去变成爆音
-    sub = SUBTYPE.get(bits) or SUBTYPE[16]
+    # 位深：0 = 保持源文件的位深（以前一律写成 16-bit，24/32-bit 的源会被降精度）
+    if bits:
+        sub = SUBTYPE.get(bits) or SUBTYPE[16]
+    else:
+        try:
+            src = sf.info(str(p)).subtype
+        except RuntimeError:
+            src = ""
+        sub = src if src in SUBTYPE.values() else SUBTYPE[16]
+    # PCM 要先夹住，否则溢出会绕回去变成爆音
     if sub.startswith("PCM"):
         over = float(np.max(np.abs(audio))) if audio.size else 0.0
         if over > 1.0:
@@ -1934,7 +2128,11 @@ def export_for_engine(req: ExportRequest):
     rate = pre["rate"] if req.rate is None else req.rate
     bits = pre["bits"] if req.bits is None else req.bits
     mono = pre["mono"] if req.mono is None else req.mono
-    lufs = req.lufs if req.preset != "raw" else None
+    lufs = req.lufs
+    # 和预设不一样就是「手动改过」：说明文件和下载名都照实写，别还写着 UE5 48k/16-bit
+    custom = any(v != pre.get(k) for k, v in (("rate", rate), ("bits", bits), ("mono", mono), ("lufs", lufs),
+                                              ("trim", req.trim), ("fade_in", req.fade_in),
+                                              ("fade_out", req.fade_out))) or (lufs is not None and req.peak != pre["peak"])
 
     buf = io.BytesIO()
     used, report = set(), []
@@ -1962,28 +2160,38 @@ def export_for_engine(req: ExportRequest):
                                          "{index} {name} {character} {lang}"
                                          % "、".join("{%s}" % u for u in unknown[:4]))
             arc = _PLACEHOLDER.sub(lambda m: fields[m.group(1)], req.pattern)
+            if "{" in arc or "}" in arc:            # {index:>5}、{ } 这种：别悄悄变成怪文件名
+                raise HTTPException(400, "命名规则里有认不出的占位符：%s。可用的是 "
+                                         "{index} {name} {character} {lang}" % re.findall(r"\{[^{}]*\}?|\}", arc)[0])
             arc = export_name(arc, p.stem).strip("_-") or p.stem
+            if slib.is_reserved(arc):               # CON、NUL：Windows 上打不开也删不掉
+                arc = "_" + arc
+            # 重名加固定的序号（-2、-3…），不用随机串：每次导出名字一样，重新导进引擎不会变成一批新资源
+            stem, k = arc, 2
+            while f"{arc}.wav".lower() in used:
+                arc, k = f"{stem}-{k}", k + 1
             arc = f"{arc}.wav"
-            while arc in used:
-                arc = f"{arc[:-4]}-{uuid.uuid4().hex[:4]}.wav"
-            used.add(arc)
+            used.add(arc.lower())
 
             tmp = io.BytesIO()
             sf.write(tmp, audio, sr, subtype=sub, format="WAV")
             z.writestr(arc, tmp.getvalue())
             report.append({"文件": e.file, "导出为": arc, "处理": notes})
 
-        readme = [f"声坊导出：{pre['label']}", "",
-                  pre["note"], "",
-                  f"采样率：{rate or '原样'} Hz",
-                  f"位深：{bits or '原样'} bit",
-                  f"声道：{'单声道' if mono else '原样'}",
-                  f"响度：{'不处理' if lufs is None else f'{lufs} LUFS（上限 {req.peak} dBTP）'}",
-                  f"淡入/淡出：{req.fade_in:.0f} / {req.fade_out:.0f} ms",
-                  f"首尾静音：{'掐掉' if req.trim else '保留'}", "",
-                  f"共 {len(used)} 个文件。", "",
-                  "响度按 ITU-R BS.1770-4 测量（K 加权 + 门限），真峰值按 4 倍过采样估计。",
-                  "", "逐个文件做了什么：",
+        ul = note_lang(req.ui_lang)
+        T = lambda k, **kw: nt(ul, k, **kw)                                  # noqa: E731
+        sep = ": " if ul == "en" else "："
+        readme = [T("声坊导出：") + T(pre["label"]) + (T("（参数手动改过，以下面为准）") if custom else ""), "",
+                  T(pre["note"]), "",
+                  T("采样率") + sep + (f"{rate} Hz" if rate else T("保持原样")),
+                  T("位深") + sep + (f"{bits} bit" if bits else T("保持原样")),
+                  T("声道") + sep + (T("单声道") if mono else T("保持原样")),
+                  T("响度") + sep + (T("不处理") if lufs is None else f"{lufs} LUFS ({T('上限')} {req.peak} dBTP)"),
+                  T("淡入/淡出") + sep + f"{req.fade_in:.0f} / {req.fade_out:.0f} ms",
+                  T("首尾静音") + sep + (T("掐掉") if req.trim else T("保留")), "",
+                  T("共 {n} 个文件。", n=len(used)), "",
+                  T("响度按 ITU-R BS.1770-4 测量（K 加权 + 门限），真峰值按 4 倍过采样估计。"),
+                  "", T("逐个文件做了什么："),
                   ]
         for x in report:
             if x.get("导出为"):
@@ -1991,18 +2199,30 @@ def export_for_engine(req: ExportRequest):
                               ("   [" + "，".join(x.get("处理") or []) + "]")
                               if x.get("处理") else ""))
             else:
-                readme.append("  %s  —  %s" % (x["文件"], x.get("结果", "没导出")))
-        z.writestr("导出说明.txt", "\n".join(readme))
+                readme.append("  %s  —  %s" % (x["文件"], nt_reason(ul, x.get("结果", "没导出"))))
+        z.writestr(NOTE_FILE[ul], "\n".join(readme))
 
     if not used:
         raise HTTPException(400, "这些音频都找不到了")
-    name = f"shengfang-{req.preset}-{time.strftime('%Y%m%d-%H%M%S')}.zip"
+    name = f"shengfang-{req.preset}{'-custom' if custom else ''}-{time.strftime('%Y%m%d-%H%M%S')}.zip"
     return Response(buf.getvalue(), media_type="application/zip",
                     headers={"Content-Disposition": f'attachment; filename="{name}"',
                              # HTTP 头只能装 latin-1，报告里有中文，所以先百分号编码；
                              # 前端用 decodeURIComponent 解回来
-                             "X-Export-Report": urllib.parse.quote(
-                                 json.dumps(report, ensure_ascii=False), safe="")[:7000]})
+                             "X-Export-Report": report_header(report)})
+
+
+def report_header(report: dict) -> str:
+    """HTTP 头只能装 latin-1，先百分号编码，前端 decodeURIComponent 解回来。
+    太长就把列表换成条数（详情在 zip 的导出说明里）——不能截断，截在半个 %E5 上前端就解不开了。"""
+    enc = lambda x: urllib.parse.quote(json.dumps(x, ensure_ascii=False), safe="")
+    h = enc(report)
+    if len(h) > 7000 and isinstance(report, dict):
+        h = enc({k: len(v) if isinstance(v, list) else v for k, v in report.items()})
+    while len(h) > 7000 and isinstance(report, list) and report:
+        report = report[:len(report) // 2]      # 片段导出的逐个说明：只带前面一部分
+        h = enc(report)
+    return h if len(h) <= 7000 else enc({})
 
 
 class RegenRequest(BaseModel):
@@ -2049,7 +2269,7 @@ MAX_IMPORT_BYTES = 5 * 1024 * 1024
 _script_lock = threading.Lock()
 _job = {"file": None, "running": False, "total": 0, "done": 0, "failed": [], "current": "",
         "phase": "", "cancel": False, "started": None, "finished": None,
-        "made": [], "checked": 0, "suspect": 0, "check_note": ""}
+        "made": [], "checked": 0, "suspect": 0, "check_note": "", "held": ""}
 
 
 def script_file(name: str) -> Path:
@@ -2119,6 +2339,15 @@ def identity_of(lib: dict, speaker: str) -> str:
     return ""
 
 
+def identity_stale(lib: dict, speaker: str) -> bool:
+    """身份音频是按原文当时的声音做的：原文换了声音，身份音频就过期了，各语言不再是同一个人。
+    v0.3.0 之前做的身份音频没有记指纹，当作没过期。"""
+    entry = (lib.get("cast") or {}).get(speaker) or {}
+    if not entry.get("identity") or not entry.get("identity_fp"):
+        return False
+    return entry["identity_fp"] != voice_fp(speaker_settings(lib, speaker))
+
+
 def xlang_engine(lib: dict, speaker: str, lang: str) -> str:
     """这个角色在某种（非原文）语言里用哪个引擎：角色自己选的，否则默认值。"""
     entry = (lib.get("cast") or {}).get(speaker) or {}
@@ -2134,7 +2363,7 @@ def speaker_settings(lib: dict, speaker: str, lang: str | None = None):
         base = speaker_settings(lib, speaker)
         ident = identity_of(lib, speaker)
         tag = xlang_engine(lib, speaker, lang)
-        if not base or not ident or not tag:
+        if not base or not ident or not tag or identity_stale(lib, speaker):
             return None
         return {"lang": tag, "voice": "ref:" + ident, "instruct": "", "speed": base.get("speed", 1.0),
                 "cfg_speaker": 5.0, "cfg_caption": 3.0, "pitch": 0.0, "seed": base.get("seed") or 1}
@@ -2194,6 +2423,9 @@ def annotate(lib: dict) -> dict:
     p = langs[0]
     cast_names = list(lib.get("cast") or {})
     fps = {(sp, L): voice_fp(speaker_settings(lib, sp, L)) for sp in cast_names for L in langs}
+    for sp in cast_names:                     # 身份音频过期：各语言已有的版本都算需重做
+        if identity_stale(lib, sp):
+            fps.update({(sp, L): "identity-stale" for L in langs[1:]})
     counts = {L: {k: 0 for k in slib.STATUS_LABEL} for L in langs}
     suspects = {L: 0 for L in langs}
     out = dict(lib)
@@ -2211,8 +2443,10 @@ def annotate(lib: dict) -> dict:
                        and (sus[pk] if pk is not None and pk < len(sus) else all(sus)))
             suspects[L] += suspect
             per[L] = {"text": v["text"], "takes": v["takes"], "pick": v["pick"], "status": st,
-                      "assigned": fps.get((ln.get("speaker"), L)) is not None,
-                      "suspect": suspect, "suspect_takes": sus}
+                      "assigned": fps.get((ln.get("speaker"), L)) not in (None, "identity-stale"),
+                      "suspect": suspect, "suspect_takes": sus,
+                      # 听写结果是不是按现在的台词做的：改过台词以后，旧的「一致」不再算数
+                      "checked_takes": [(t.get("check") or {}).get("text") == check_text(v["text"]) for t in v["takes"]]}
         lines.append({**slib.view(lib, ln, p), "texts": ln.get("texts") or {}, "langs": per,
                       "perf": slib.norm_perf(ln.get("perf")),
                       "status": per[p]["status"], "assigned": per[p]["assigned"],
@@ -2225,7 +2459,7 @@ def annotate(lib: dict) -> dict:
     for sp, e in (lib.get("cast") or {}).items():
         s = speaker_settings(lib, sp)
         cast[sp] = {**e, "assigned": s is not None, "drifts": voice_drifts(s),
-                    "identity": identity_of(lib, sp),
+                    "identity": identity_of(lib, sp), "identity_stale": identity_stale(lib, sp),
                     "engines": {L: xlang_engine(lib, sp, L) for L in langs[1:]},
                     "perf": {L: perf_support(speaker_settings(lib, sp, L)) for L in langs}}
     out["cast"] = cast
@@ -2304,6 +2538,7 @@ def put_script(req: ScriptMeta):
                 if ident and not find_clone("ref:" + ident):
                     raise HTTPException(400, "没有这个克隆音色")
                 e["identity"] = ident
+                e["identity_fp"] = None          # 用户自己指定的：不跟原文声音比
             for L, tag in (v.get("langs") or {}).items() if isinstance(v.get("langs"), dict) else []:
                 tag = str(tag or "")
                 if tag and (tag not in ENGINE_LANGS or slib.lang_code(tag) != L):
@@ -2330,6 +2565,10 @@ def delete_script(name: str):
     return {"ok": True}
 
 
+def _has_takes(lib: dict) -> bool:
+    return any(any((ln.get("takes") or {}).values()) for ln in lib["lines"])
+
+
 @app.post("/api/script/{name}/import")
 async def import_script(name: str, request: Request):
     """请求体就是文件内容（或粘贴的文本）；文件名放在 X-Filename 头里。
@@ -2346,15 +2585,20 @@ async def import_script(name: str, request: Request):
         raise HTTPException(400, str(e))
     with _script_lock:
         f = script_file(name)
-        if f.exists() and name != SCRIPT_DRAFT:
-            lib = load_script(name)
+        cur = None
+        if f.exists():
+            try:
+                cur = load_script(name)
+            except HTTPException:
+                if name != SCRIPT_DRAFT:        # 草稿坏了就重来；正式台词库坏了要报出来
+                    raise
+        # 草稿里已经生成过版本：按剧本合并（只重做改过的句子），不能整份换掉把版本都丢了
+        if cur is not None and (name != SCRIPT_DRAFT or _has_takes(cur)):
+            lib = cur
         else:
             old_cast = {}
-            if f.exists():                      # 草稿重来时保留角色对应，省得每次重选音色
-                try:
-                    old_cast = load_script(name).get("cast") or {}
-                except HTTPException:
-                    old_cast = {}
+            if cur is not None:                 # 草稿重来时保留角色对应，省得每次重选音色
+                old_cast = cur.get("cast") or {}
             lib = slib.new_library("草稿" if name == SCRIPT_DRAFT else name, lang or "ja-irodori")
             if text_lang:
                 lib["languages"] = [text_lang]
@@ -2481,12 +2725,18 @@ def generate_script(name: str, req: GenerateRequest):
     missing = sorted({ln["speaker"] or "（没写角色名）" for ln, L in targets
                       if L == p and not ln["langs"][L]["assigned"]})
     if missing:
-        raise HTTPException(400, "这些角色还没选音色：" + "、".join(missing))
+        raise HTTPException(400, "这些角色还没选声音：" + "、".join(missing))
     no_id = sorted({(ln["speaker"] or "（没写角色名）") for ln, L in targets
                     if L != p and not ln["langs"][L]["assigned"]})
+    held = ""
     if no_id:
-        raise HTTPException(400, "这些角色还没有身份音频，不能生成原文以外的语言："
-                                 + "、".join(no_id) + "。先在角色那里点「生成身份音频」。")
+        blocked = lambda ln, L: L != p and not ln["langs"][L]["assigned"]
+        if all(blocked(ln, L) for ln, L in targets):
+            raise HTTPException(400, "这些角色还没有身份音频（或原文换了声音、身份音频过期了），不能生成原文以外的语言："
+                                     + "、".join(no_id) + "。先在角色那里点「生成身份音频」。")
+        # 各语言一起生成时：能做的先做（至少原文），缺身份音频的那几句留着，别整批都拒掉
+        targets = [t for t in targets if not blocked(*t)]
+        held = "、".join(no_id) + " 还没有身份音频，原文以外的语言这次先跳过了"
     if req.more:
         drift = sorted({ln["speaker"] or "（没写角色名）" for ln, L in targets
                         if L == p and lib["cast"].get(ln["speaker"], {}).get("drifts")})
@@ -2499,7 +2749,7 @@ def generate_script(name: str, req: GenerateRequest):
             raise HTTPException(409, "已经有台词库在生成了")
         _job.update(file=lib["file"], running=True, total=len(targets), done=0, failed=[], current="",
                     phase="准备中", cancel=False, started=time.strftime("%H:%M:%S"), finished=None,
-                    made=[], checked=0, suspect=0, check_note="")
+                    made=[], checked=0, suspect=0, check_note="", held=held)
     plan = [(ln["id"], L, req.more) for ln, L in targets]
     threading.Thread(target=_run_script_job, args=(lib["file"], plan), daemon=True).start()
     return dict(_job)
@@ -2527,13 +2777,14 @@ def check_script(name: str, req: CheckRequest):
                 if text and (req.redo or (t.get("check") or {}).get("text") != text):
                     items.append((ln["id"], L, t["file"]))
     if not items:
-        raise HTTPException(400, "没有要听写的版本：都校对过了")
+        anything = any((ln.get("takes") or {}).get(L) for ln in lib["lines"] if not ln.get("removed") for L in langs)
+        raise HTTPException(400, "没有要听写的版本：都校对过了" if anything else "还没有生成好的版本，先生成再校对")
     with _script_lock:
         if _job["running"]:
             raise HTTPException(409, "已经有台词库在生成了")
         _job.update(file=lib["file"], running=True, total=0, done=0, failed=[], current="",
                     phase="准备中", cancel=False, started=time.strftime("%H:%M:%S"), finished=None,
-                    made=[], checked=0, suspect=0, check_note="")
+                    made=[], checked=0, suspect=0, check_note="", held="")
 
     def run():
         try:
@@ -2550,7 +2801,10 @@ def check_script(name: str, req: CheckRequest):
 
 @app.get("/api/script/{name}/job")
 def script_job(name: str):
-    return dict(_job) if _job["file"] == script_file(name).stem else {"running": False}
+    if _job["file"] == script_file(name).stem:
+        return dict(_job)
+    # 别的台词库在生成：一次只能跑一个，告诉前端是哪个，别让人以为能点「生成」
+    return {"running": False, "other": _job["file"] if _job["running"] else ""}
 
 
 @app.post("/api/script/{name}/job/cancel")
@@ -2598,6 +2852,8 @@ def _run_script_job(file: str, plan: list) -> None:
                 except HTTPException as e:
                     _job["failed"].append({"id": line_id, "lang": lang, "原因": str(e.detail)})
                 except Exception as e:      # 一句失败不该拖垮整场
+                    if _job["cancel"]:          # 是用户点了停止，不算失败
+                        break
                     _job["failed"].append({"id": line_id, "lang": lang, "原因": f"{type(e).__name__}: {e}"})
                 _job["done"] += 1
             if _job["made"] and not _job["cancel"]:
@@ -2837,7 +3093,7 @@ def _align_take(file: str, line_id: str, lang: str, take: dict, text: str):
 
 class ScriptExportRequest(BaseModel):
     preset: str = "ue5"
-    lufs: float | None = -16.0
+    lufs: float | None = Field(-16.0, ge=-40.0, le=0.0)
     peak: float = Field(-1.0, ge=-12.0, le=0.0)
     trim: bool = True
     fade_in: float = Field(0.0, ge=0.0, le=5000.0)
@@ -2846,6 +3102,7 @@ class ScriptExportRequest(BaseModel):
     by_lang: bool = True            # ja/1a64a5.wav
     langs: list[str] = []           # 导出哪几种语言；不填 = 全部
     subtitles: bool = False         # 每句再出 srt / vtt / 时间表 json（v0.3）
+    ui_lang: str = "zh"             # zip 里的说明文件用哪种语言写
 
 
 @app.post("/api/script/{name}/export")
@@ -2857,7 +3114,13 @@ def export_script(name: str, req: ScriptExportRequest):
         raise HTTPException(400, f"不认识的预设：{req.preset}")
     rate, bits, mono = pre["rate"], pre["bits"], pre["mono"]
     lufs = req.lufs if req.preset != "raw" else None
-    langs = [x for x in (slib.lang_code(c) for c in req.langs) if x in lib["languages"]] or lib["languages"]
+    if req.preset == "raw":                   # 原样：首尾静音、淡入淡出也不动
+        req = req.model_copy(update={"trim": False, "fade_in": 0.0, "fade_out": 0.0})
+    want = [slib.lang_code(c) or c for c in req.langs]
+    bad = [c for c in want if c not in lib["languages"]]
+    if bad:                                   # 拼错（jp）或台词库没有的语言：报出来，别悄悄导出全部
+        raise HTTPException(400, f"这个台词库没有 {'、'.join(bad)}。有的是：{'、'.join(lib['languages'])}")
+    langs = want or lib["languages"]
     multi = len(langs) > 1
     align_installed = bool(req.subtitles and worker_installed("align"))
     align_ok = align_installed
@@ -2884,10 +3147,10 @@ def export_script(name: str, req: ScriptExportRequest):
             folder = L if (req.by_lang or multi) else ""
             stem = slib.export_stem(ln["id"], req.strip_prefix)
             arc = f"{folder}/{stem}.wav" if folder else f"{stem}.wav"
-            if arc in used:
-                skipped.append(f"{ln['id']}：导出名 {arc} 和 {used[arc]} 撞了")
+            if arc.lower() in used:           # Windows 不分大小写：Hero_001 和 hero_001 解压会互相覆盖
+                skipped.append(f"{ln['id']}：导出名 {arc} 和 {used[arc.lower()]} 撞了（Windows 不分大小写）")
                 continue
-            used[arc] = ln["id"]
+            used[arc.lower()] = ln["id"]
             pinfo = {}
             audio, sr, sub, _ = prepare_export(p, mono=mono, trim=req.trim, rate=rate, lufs=lufs, peak=req.peak,
                                                fade_in=req.fade_in, fade_out=req.fade_out, bits=bits, info=pinfo)
@@ -2915,7 +3178,7 @@ def export_script(name: str, req: ScriptExportRequest):
                 z.writestr(base + ".json", json.dumps(subs.timing_json(ln["id"], L, said, dur, bounds, shifted),
                                                       ensure_ascii=False, indent=1))
             ws = WORKERS.get(ENGINE_LANGS.get(settings.get("lang", ""), ("",))[0], {})
-            rows.append([ln["id"], ln["speaker"], per["text"], arc, round(len(audio) / sr, 2),
+            rows.append([ln["id"], ln["speaker"], check_text(per["text"]), arc, round(len(audio) / sr, 2),
                          ws.get("title", settings.get("lang", "")), take.get("seed"), L, bounds[0], bounds[1]])
         if not used:
             raise HTTPException(400, "没有可导出的句子：先生成并选定版本。" + ("；".join(skipped[:5])))
@@ -2925,25 +3188,25 @@ def export_script(name: str, req: ScriptExportRequest):
                     "speech_start", "speech_end"])
         w.writerows(rows)
         z.writestr("manifest.csv", "﻿" + mbuf.getvalue())
-        note = [f"声坊台词库导出：{lib.get('name')}（{pre['label']}）", "", pre["note"], "",
-                f"共 {len(used)} 句。文件名就是台词 ID。", ""]
+        ul = note_lang(req.ui_lang)
+        note = [f"{nt(ul, '声坊台词库导出：')}{lib.get('name')} ({nt(ul, pre['label'])})", "", nt(ul, pre["note"]), "",
+                nt(ul, "共 {n} 个音频。文件名就是台词 ID。", n=len(used)), ""]
         if skipped:
-            note += ["没有导出的句子：", *("  " + s for s in skipped)]
+            note += [nt(ul, "没有导出的句子："), *("  " + nt_reason(ul, s) for s in skipped)]
         if suspect:
-            note += ["", "这些句子导出了，但听写校对标了「可能念错」，建议再听一下：", *("  " + s for s in suspect)]
+            note += ["", nt(ul, "这些句子导出了，但听写校对标了「可能念错」，建议再听一下："),
+                     *("  " + nt_reason(ul, s) for s in suspect)]
         if req.subtitles:
-            note += ["", "每句旁边有同名的 .srt、.vtt（字幕）和 .json（时间表：逐字时间和口型 A I U E O N）。"]
+            note += ["", nt(ul, "每句旁边有同名的 .srt、.vtt（字幕）和 .json（时间表：逐字时间和口型 A I U E O N）。")]
             if not align_installed:
-                note += ["没装「对齐与校对」组件，字幕是整句一条，时间表里没有逐字时间和口型。"]
+                note += [nt(ul, "没装「对齐与校对」组件，字幕是整句一条，时间表里没有逐字时间和口型。")]
             if align_fail:
-                note += ["这些句子没对齐上，退回整句字幕：", *("  " + s for s in align_fail)]
-        z.writestr("导出说明.txt", "\n".join(note))
+                note += [nt(ul, "这些句子没对齐上，退回整句字幕："), *("  " + s for s in align_fail)]
+        z.writestr(NOTE_FILE[ul], "\n".join(note))
     fname = f"shengfang-{export_name(lib['file'], 'script')}-{req.preset}.zip"
     return Response(buf.getvalue(), media_type="application/zip",
                     headers={"Content-Disposition": f"attachment; filename*=UTF-8''{urllib.parse.quote(fname)}",
-                             "X-Export-Report": urllib.parse.quote(
-                                 json.dumps({"导出": len(used), "没导出": skipped}, ensure_ascii=False),
-                                 safe="")[:7000]})
+                             "X-Export-Report": report_header({"导出": len(used), "没导出": skipped})})
 
 
 @app.get("/api/script/{name}/csv")
@@ -3019,6 +3282,17 @@ class IdentityRequest(BaseModel):
     speaker: str = Field("", max_length=40)
 
 
+def _identity_in_use(cid: str) -> bool:
+    for f in SCRIPTS.glob("*.json"):
+        try:
+            lib = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if any(isinstance(e, dict) and e.get("identity") == cid for e in (lib.get("cast") or {}).values()):
+            return True
+    return False
+
+
 @app.post("/api/script/{name}/identity")
 def make_identity(name: str, req: IdentityRequest):
     """生成角色的身份音频（v0.3）：用原文的设置念一段身份句，存成克隆音色。
@@ -3033,6 +3307,7 @@ def make_identity(name: str, req: IdentityRequest):
         with _script_lock:
             cur = load_script(name)
             cur["cast"][req.speaker]["identity"] = base["voice"][4:]
+            cur["cast"][req.speaker]["identity_fp"] = voice_fp(base)
             save_script(cur)
         return {"identity": base["voice"][4:], "file": None, "script": annotate(load_script(name))}
     if _job["running"]:
@@ -3059,8 +3334,10 @@ def make_identity(name: str, req: IdentityRequest):
         cur = load_script(name)
         old = cur["cast"][req.speaker].get("identity")
         cur["cast"][req.speaker]["identity"] = clone["id"]
+        cur["cast"][req.speaker]["identity_fp"] = voice_fp(base)
         save_script(cur)
-    if old and old != clone["id"]:              # 换掉的旧身份音频是声坊自己做的，就一起删掉
+    if old and old != clone["id"] and not _identity_in_use(old):
+        # 换掉的旧身份音频是声坊自己做的、而且别的台词库（比如另存为的副本）没在用，才一起删掉
         oc = find_clone("ref:" + old)
         if oc and oc.get("name", "").endswith("·身份（定声）"):
             clone_delete(old)

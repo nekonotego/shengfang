@@ -313,7 +313,7 @@
     "男声 · am_puck": "Male · am_puck",
     "女声 · 预置混合": "Female · preset blend",
     "男声 · 预置混合": "Male · preset blend",
-    "CosyVoice 3，中文主力（阿里通义，Apache 2.0）。官方公布的中文字错率 0.81%，带 18 种方言，语气指示里可以写「用四川话」「语速稍快」这类要求。\n它和其他引擎的区别：没有内置音色，声音完全由一段参考音频决定。本程序已经接好仓库自带的一段中文女声，所以装完就能直接生成；要做自己的角色，到克隆页上传 5–10 秒干净录音，存成角色之后同一个角色每次都是同一个声音。": "CosyVoice 3, the Chinese engine (Alibaba Tongyi, Apache 2.0). Officially reported 0.81% character error rate, 18 dialects, and the instruction box takes requests like “speak Sichuanese” or “a little faster”.\nWhat sets it apart: it has no built-in voices — the voice comes entirely from a reference recording. Shengfang already wires up the Chinese female sample that ships with the model, so it works as soon as it installs. For your own character, upload 5–10 seconds of clean audio on the cloning page and save it as a character; from then on that character always sounds the same.",
+    "CosyVoice 3，中文主力（阿里通义，Apache 2.0）。官方公布的中文字错率 0.81%，带 18 种方言，语气指示里可以写「用四川话」「语速稍快」这类要求。\n它和其他引擎的区别：没有内置音色，声音完全由一段参考音频决定。本程序已经接好仓库自带的一段中文女声，所以装完就能直接生成；要做自己的角色，在「试音」页的「克隆音色」里上传 5–10 秒干净录音，存成角色之后同一个角色每次都是同一个声音。": "CosyVoice 3, the Chinese engine (Alibaba Tongyi, Apache 2.0). Officially reported 0.81% character error rate, 18 dialects, and the instruction box takes requests like “speak Sichuanese” or “a little faster”.\nWhat sets it apart: it has no built-in voices — the voice comes entirely from a reference recording. Shengfang already wires up the Chinese female sample that ships with the model, so it works as soon as it installs. For your own character, upload 5–10 seconds of clean audio under “Clone a voice” in Voice lab and save it as a character; from then on that character always sounds the same.",
     "Chatterbox，英语主力（Resemble AI，MIT）。官方盲测里胜过 ElevenLabs，5–10 秒录音就能克隆。输出带听不见的 PerTh 水印，用来标明这是 AI 生成的。": "Chatterbox, the English engine (Resemble AI, MIT). Beat ElevenLabs in Resemble AI's own blind tests and clones from 5–10 seconds of audio. Its output carries an inaudible PerTh watermark marking it as AI-generated.",
     "Qwen3-TTS（阿里，Apache 2.0）。负责韩语、法语、西班牙语、意大利语，中日英也能兜底。有预设音色，也能用文字描述声音。每个模型约 4.2 GB。": "Qwen3-TTS (Alibaba, Apache 2.0). Covers Korean, French, Spanish and Italian, and can stand in for Chinese, Japanese and English. It has preset voices and can also build one from a written description. About 4.2 GB per model.",
     "Irodori-TTS，日语主力，能做笑声叹气这类表情。下载量较大。": "Irodori-TTS, the Japanese engine. It can laugh and sigh. A fairly large download.",
@@ -448,7 +448,100 @@
     "导出失败": "Export failed",
     "草稿（空）": "Draft (empty)",
     "更新这个台词库": "Update this library",
-    "把改过的剧本并进当前台词库：只有改过的句子会变成需重做。要开一份新的，先在上面选「草稿」。": "Merges the edited script into this library: only changed lines are marked for redo. To start a new one, choose “Draft” above first.",
+    "。有的是：": ". Available: ",
+    "还没有素材。先去「试音」做几条，或者在「台词库」里生成并选定版本，都会出现在这里。": "No clips yet. Make some in Voice lab, or generate and pick takes in the line library; they'll show up here.",
+    "还没有音频。先去「试音」生成一些，或者在「台词库」里生成并选定版本。": "No audio yet. Generate some in Voice lab, or generate and pick takes in the line library.",
+    "参数手动改过了：导出的文件和说明都按现在的设置。": "Settings changed by hand: the files and notes follow the current settings.",
+    "这个台词库没有 ": "This library has no ",
+    "角色得有名字": "A character needs a name",
+    "文本不能为空": "The text can't be empty",
+    "这个克隆音色的参考音频找不到了，请重新上传": "This cloned voice's reference audio is missing. Upload it again.",
+    "没有这个预置音色": "No such preset voice",
+    "音色和语言不匹配": "The voice doesn't match the language",
+    "连不上 AivisSpeech，请确认 AivisSpeech 应用开着": "Can't reach AivisSpeech. Make sure the AivisSpeech app is running.",
+    "不支持的语言": "Unsupported language",
+    "没有生成出音频，请换一段文本再试": "No audio came out. Try different text.",
+    "没有要合并的音频": "Nothing to join",
+    "一次最多合并 500 行": "You can join at most 500 lines at once",
+    "这些音频的采样率不一致，没法接在一起（请用同一个引擎生成）": "These clips have different sample rates and can't be joined (generate them with the same engine)",
+    "没有要打包的音频": "Nothing to package",
+    "这些音频都找不到了": "None of these audio files can be found",
+    "从界面安装目前只支持 Windows，其他系统请手动运行 setup 脚本。": "Installing from the app only works on Windows for now. On other systems run the setup script by hand.",
+    "没有这个引擎": "No such engine",
+    "请给这个音色起个名字": "Give this voice a name",
+    "这个引擎不支持克隆": "This engine can't clone voices",
+    "请先选择录音文件": "Choose recording files first",
+    "一次最多 12 段录音": "At most 12 recordings at once",
+    "这些文件里没有可用的录音（太短或者是静音）": "These files have no usable recording (too short or silent)",
+    "录音合计太短，建议合计 10 秒以上": "The recordings are too short in total; aim for 10 seconds or more",
+    "音色不存在": "The voice doesn't exist",
+    "请给这个混合音色起个名字": "Give this blended voice a name",
+    "请填写要纠正的词": "Enter the word to correct",
+    "读音只能用平假名或片假名": "Readings can only use hiragana or katakana",
+    "找不到这个视频": "Can't find this video",
+    "这个文件名存不了，换一个": "This file name can't be saved; use another",
+    "收到的是个空文件": "The file is empty",
+    "时间轴上还没有素材": "The timeline is empty",
+    "一次最多混 500 段": "At most 500 clips per mix",
+    "工程名不能为空": "The project needs a name",
+    "没有这个工程": "No such project",
+    "工程文件坏了，读不出来": "The project file is damaged and can't be read",
+    "文件不存在": "The file doesn't exist",
+    "没有这个克隆音色": "No such cloned voice",
+    "参考音频找不到了": "The reference audio is missing",
+    "没有勾选任何处理": "No processing selected",
+    "没有要导出的音频": "Nothing to export",
+    "没有这个角色": "No such character",
+    "没找到这个角色生成过的台词": "No lines generated by this character were found",
+    "台词库名不能为空": "The library needs a name",
+    "没有这个台词库": "No such library",
+    "台词库得有名字": "The library needs a name",
+    "已经有同名的台词库了": "A library with that name already exists",
+    "这个台词库正在生成，先停止": "This library is generating; stop it first",
+    "台词不能为空": "The line can't be empty",
+    "没有这句台词": "No such line",
+    "没有这个版本": "No such take",
+    "要加版本就得指定句子": "Choose lines to add takes to",
+    "没有需要生成的句子": "Nothing needs generating",
+    "已经有台词库在生成了": "A library is already generating",
+    "找不到这条音频": "Can't find this audio",
+    "这条太短了，选一条 3 秒以上的做参考": "This one is too short; pick one of 3 seconds or more as the reference",
+    "这个声音用的引擎不能克隆，没法定声": "This voice's engine can't clone, so the voice can't be locked",
+    "这个角色已经是克隆音色了，本来就不会因为换种子而换人": "This character already uses a cloned voice, so it won't change with the seed",
+    "这个声音已经是克隆音色了，本来就不会因为换种子而换人": "This voice is already cloned, so it won't change with the seed",
+    "台词库里没有这个角色名": "No character with that name in the library",
+    "先给这个角色选好原文的音色": "Choose this character's original-language voice first",
+    "台词库正在生成，等它跑完再生成身份音频": "The library is generating; make the identity clip after it finishes",
+    "这个引擎不能克隆，没法做身份音频": "This engine can't clone, so it can't make an identity clip",
+    "这个角色还没选音色": "This character has no voice yet",
+    "台词库正在生成，等它跑完再导出字幕时间": "The library is generating; export subtitle timing after it finishes",
+    "语言代号要是两个小写字母，比如 ja、en、zh": "Language codes are two lower-case letters, like ja, en, zh",
+    "角色代号只能用小写英文字母、数字和下划线，且以字母开头，最多 24 个字符": "Character codes use lower-case letters, digits and underscores, start with a letter, and are at most 24 characters",
+    "文件不是 UTF-8 编码。用 Excel 时请选「CSV UTF-8」另存": "The file isn't UTF-8. In Excel, use Save as → “CSV UTF-8”.",
+    "CSV 是空的": "The CSV is empty",
+    "先写个名字。": "Enter a name first.",
+    "先在上面写一句，才能看读音。": "Type a sentence above to see its reading.",
+    "关闭详情": "Close details",
+    "删除克隆音色": "Delete cloned voice",
+    "参考录音会从硬盘上删掉。": "The reference recording will be deleted from disk.",
+    "这些角色在用它，删了就不能用了：": "These characters use it and will stop working: ",
+    "原文不能是空的。要去掉这句，在剧本里删掉它再导入一次。": "The original text can't be empty. To drop this line, delete it from the script and import again.",
+    "原文换了声音，身份音频过期了：点「重做身份音频」，其他语言才会跟着变。": "The original voice changed, so the identity clip is out of date. Click “Remake identity clip” so the other languages follow.",
+    "另存为：": "Save as:",
+    "新建台词库：": "New library:",
+    "台词库正在生成，等它跑完再做身份音频": "The library is generating; make the identity clip after it finishes",
+    "另一个台词库正在生成，一次只能跑一个": "Another library is generating; only one can run at a time",
+    "台词改过了，之前的听写结果不算数": "The line was edited, so the earlier listening check no longer applies",
+    "已停止，已经生成的版本都留着。": "Stopped. Takes already made are kept.",
+    "开始时间（秒）": "Start time (seconds)",
+    "把改过的剧本并进当前台词库：只有改过的句子会变成需重做。要开一份新的，用 ⋯ 里的「新建台词库」。": "Merges the edited script into this library: only changed lines are marked for redo. To start a new one, use “New library” in the ⋯ menu.",
+    "服务器回了看不懂的内容": "The server sent an unreadable response",
+    "这种语言的台词清空了：下面是旧版本，连播和导出都会跳过。": "This language's text was cleared: these are old takes, skipped by playback and export.",
+    "选了「自己描述声音」：先在声音描述里写几句这个人的声音是什么样的。": "You chose “Describe the voice yourself”: first write a few words in the voice description about how this person sounds.",
+    "换视频": "Replace video",
+    "移除视频": "Remove video",
+    "生成好了，正在播放。": "Done. Playing it now.",
+    "这一类还没有素材。": "Nothing of this kind yet.",
     /* v0.3 多语言台词库 */
     "语言": "Languages",
     "加一种语言": "Add a language",
@@ -600,8 +693,6 @@
     "新导入的台词库会用「试音」页当前选的语言：": "A newly imported library uses the language picked on the Voice lab page:",
     "生成的语音会出现在这里，也会存进 outputs 文件夹。": "Generated speech shows up here and is saved in the outputs folder.",
     "还没有角色。生成一句满意的，在「刚生成的」或左下角「记录」里点「存成角色」。": "No characters yet. When a line sounds right, click “Save as character” under “Just generated” or in History (bottom left).",
-    "还没有素材。先去「试音」或「台词库」做几条，做完会自动出现在这里。": "No clips yet. Make a few in Voice lab or the line library and they'll show up here.",
-    "还没有音频。先去「试音」或「台词库」生成一些。": "No audio yet. Generate some in Voice lab or the line library first."
   };
 
   var JA = {
@@ -653,7 +744,7 @@
 
     "语言与引擎": "言語とエンジン",
     "重新检测": "再検出",
-    "要朗读的文本": "読み上げる文片",
+    "要朗读的文本": "読み上げるテキスト",
     "/ 5000 字": "/ 5000 文字",
     "填入示例文本": "例文を入れる",
     "日语读音": "読みの確認",
@@ -684,7 +775,7 @@
     "音高": "音の高さ",
     "半音": "半音",
     "生成语音": "音声を生成",
-    "请先输入文本。": "まず文片を入力してください。",
+    "请先输入文本。": "まずテキストを入力してください。",
     "生成中…": "生成中…",
     "生成中": "生成中",
     "加载模型中…": "モデル読み込み中…",
@@ -738,7 +829,7 @@
     "保持原样": "そのまま",
     "32 bit 浮点": "32 bit 浮動小数点",
     "混成单声道": "モノラルにまとめる",
-    "统一响度": "ラウドナスを揃える",
+    "统一响度": "ラウドネスを揃える",
     "目标": "目標",
     "峰值上限": "ピーク上限",
     "淡入": "フェードイン",
@@ -882,7 +973,7 @@
     "男声 · am_puck": "男性 · am_puck",
     "女声 · 预置混合": "女性 · 既定ブレンド",
     "男声 · 预置混合": "男性 · 既定ブレンド",
-    "CosyVoice 3，中文主力（阿里通义，Apache 2.0）。官方公布的中文字错率 0.81%，带 18 种方言，语气指示里可以写「用四川话」「语速稍快」这类要求。\n它和其他引擎的区别：没有内置音色，声音完全由一段参考音频决定。本程序已经接好仓库自带的一段中文女声，所以装完就能直接生成；要做自己的角色，到克隆页上传 5–10 秒干净录音，存成角色之后同一个角色每次都是同一个声音。": "CosyVoice 3、中国語の主力エンジン（Alibaba Tongyi、Apache 2.0）。公式発表の文字誤り率 0.81%、方言 18 種。語気指示の欄には「四川方言で」「少し速く」といった指定も書けます。\n他のエンジンとの違いは、内蔵の音声を持たないことです。声は参照音声だけで決まります。本ソフトではモデルに付属する中国語女性の見本を割り当ててあるので、入れたらすぐ使えます。自分のキャラクターにしたい場合は、クローンのページで 5〜10 秒のきれいな録音を読み込み、キャラクターとして保存してください。以後その声は毎回同じになります。",
+    "CosyVoice 3，中文主力（阿里通义，Apache 2.0）。官方公布的中文字错率 0.81%，带 18 种方言，语气指示里可以写「用四川话」「语速稍快」这类要求。\n它和其他引擎的区别：没有内置音色，声音完全由一段参考音频决定。本程序已经接好仓库自带的一段中文女声，所以装完就能直接生成；要做自己的角色，在「试音」页的「克隆音色」里上传 5–10 秒干净录音，存成角色之后同一个角色每次都是同一个声音。": "CosyVoice 3、中国語の主力エンジン（Alibaba Tongyi、Apache 2.0）。公式発表の文字誤り率 0.81%、方言 18 種。語気指示の欄には「四川方言で」「少し速く」といった指定も書けます。\n他のエンジンとの違いは、内蔵の音声を持たないことです。声は参照音声だけで決まります。本ソフトではモデルに付属する中国語女性の見本を割り当ててあるので、入れたらすぐ使えます。自分のキャラクターにしたい場合は、「試し録り」の「声のクローン」で 5〜10 秒のきれいな録音を読み込み、キャラクターとして保存してください。以後その声は毎回同じになります。",
     "Chatterbox，英语主力（Resemble AI，MIT）。官方盲测里胜过 ElevenLabs，5–10 秒录音就能克隆。输出带听不见的 PerTh 水印，用来标明这是 AI 生成的。": "Chatterbox、英語の主力エンジン（Resemble AI、MIT）。開発元のブラインド評価で ElevenLabs を上回り、5〜10 秒の録音で声を複製できます。出力には AI 生成であることを示す聞こえない PerTh ウォーターマークが入ります。",
     "Qwen3-TTS（阿里，Apache 2.0）。负责韩语、法语、西班牙语、意大利语，中日英也能兜底。有预设音色，也能用文字描述声音。每个模型约 4.2 GB。": "Qwen3-TTS（Alibaba、Apache 2.0）。韓国語・フランス語・スペイン語・イタリア語を担当し、中国語・日本語・英語にも使えます。プリセット音声があり、文章で声を指定することもできます。モデル 1 つあたり約 4.2 GB。",
     "Irodori-TTS，日语主力，能做笑声叹气这类表情。下载量较大。": "Irodori-TTS、日本語の主力エンジン。笑いやため息も出せます。ダウンロードはやや大きめです。",
@@ -1017,7 +1108,100 @@
     "导出失败": "書き出しに失敗しました",
     "草稿（空）": "下書き（空）",
     "更新这个台词库": "このセリフ帳を更新",
-    "把改过的剧本并进当前台词库：只有改过的句子会变成需重做。要开一份新的，先在上面选「草稿」。": "直した台本をこのセリフ帳に取り込みます。変わった行だけが再生成の対象になります。新しく始めるときは、先に上で「下書き」を選んでください。",
+    "。有的是：": "。対応している言語：",
+    "还没有素材。先去「试音」做几条，或者在「台词库」里生成并选定版本，都会出现在这里。": "素材がまだありません。「試し録り」で作るか、「セリフ帳」で生成してテイクを決定すると、ここに出てきます。",
+    "还没有音频。先去「试音」生成一些，或者在「台词库」里生成并选定版本。": "音声がまだありません。「試し録り」で生成するか、「セリフ帳」で生成してテイクを決定してください。",
+    "参数手动改过了：导出的文件和说明都按现在的设置。": "設定を手動で変えています。書き出すファイルと説明は今の設定に従います。",
+    "这个台词库没有 ": "このセリフ帳にない言語：",
+    "角色得有名字": "キャラクターには名前が必要です",
+    "文本不能为空": "テキストが空です",
+    "这个克隆音色的参考音频找不到了，请重新上传": "このクローン音声の参照音声が見つかりません。もう一度アップロードしてください。",
+    "没有这个预置音色": "そのプリセット音声はありません",
+    "音色和语言不匹配": "声と言語が合っていません",
+    "连不上 AivisSpeech，请确认 AivisSpeech 应用开着": "AivisSpeech に接続できません。AivisSpeech アプリが起動しているか確認してください。",
+    "不支持的语言": "対応していない言語です",
+    "没有生成出音频，请换一段文本再试": "音声が生成されませんでした。別のテキストで試してください。",
+    "没有要合并的音频": "結合する音声がありません",
+    "一次最多合并 500 行": "一度に結合できるのは 500 行までです",
+    "这些音频的采样率不一致，没法接在一起（请用同一个引擎生成）": "サンプリングレートが違うため結合できません（同じエンジンで生成してください）",
+    "没有要打包的音频": "まとめる音声がありません",
+    "这些音频都找不到了": "これらの音声ファイルが見つかりません",
+    "从界面安装目前只支持 Windows，其他系统请手动运行 setup 脚本。": "アプリからのインストールは今のところ Windows だけです。ほかの OS では setup スクリプトを手動で実行してください。",
+    "没有这个引擎": "そのエンジンはありません",
+    "请给这个音色起个名字": "この声に名前を付けてください",
+    "这个引擎不支持克隆": "このエンジンはクローンに対応していません",
+    "请先选择录音文件": "先に録音ファイルを選んでください",
+    "一次最多 12 段录音": "録音は一度に 12 個までです",
+    "这些文件里没有可用的录音（太短或者是静音）": "使える録音がありません（短すぎるか無音です）",
+    "录音合计太短，建议合计 10 秒以上": "録音の合計が短すぎます。合計 10 秒以上をおすすめします",
+    "音色不存在": "その声はありません",
+    "请给这个混合音色起个名字": "このブレンド音声に名前を付けてください",
+    "请填写要纠正的词": "直したい語を入力してください",
+    "读音只能用平假名或片假名": "読みはひらがなかカタカナで入力してください",
+    "找不到这个视频": "この動画が見つかりません",
+    "这个文件名存不了，换一个": "このファイル名では保存できません。別の名前にしてください",
+    "收到的是个空文件": "空のファイルです",
+    "时间轴上还没有素材": "タイムラインにまだ素材がありません",
+    "一次最多混 500 段": "一度にミックスできるのは 500 本までです",
+    "工程名不能为空": "プロジェクト名を入力してください",
+    "没有这个工程": "そのプロジェクトはありません",
+    "工程文件坏了，读不出来": "プロジェクトファイルが壊れていて読み込めません",
+    "文件不存在": "ファイルがありません",
+    "没有这个克隆音色": "そのクローン音声はありません",
+    "参考音频找不到了": "参照音声が見つかりません",
+    "没有勾选任何处理": "処理が 1 つも選ばれていません",
+    "没有要导出的音频": "書き出す音声がありません",
+    "没有这个角色": "そのキャラクターはありません",
+    "没找到这个角色生成过的台词": "このキャラクターで生成したセリフが見つかりません",
+    "台词库名不能为空": "セリフ帳の名前を入力してください",
+    "没有这个台词库": "そのセリフ帳はありません",
+    "台词库得有名字": "セリフ帳には名前が必要です",
+    "已经有同名的台词库了": "同じ名前のセリフ帳がすでにあります",
+    "这个台词库正在生成，先停止": "このセリフ帳は生成中です。先に停止してください",
+    "台词不能为空": "セリフが空です",
+    "没有这句台词": "そのセリフはありません",
+    "没有这个版本": "そのテイクはありません",
+    "要加版本就得指定句子": "テイクを追加する行を指定してください",
+    "没有需要生成的句子": "生成が必要な行はありません",
+    "已经有台词库在生成了": "別のセリフ帳を生成中です",
+    "找不到这条音频": "この音声が見つかりません",
+    "这条太短了，选一条 3 秒以上的做参考": "短すぎます。3 秒以上のものを参照に選んでください",
+    "这个声音用的引擎不能克隆，没法定声": "この声のエンジンはクローンできないため、声を固定できません",
+    "这个角色已经是克隆音色了，本来就不会因为换种子而换人": "このキャラクターはすでにクローン音声なので、シードが変わっても別人にはなりません",
+    "这个声音已经是克隆音色了，本来就不会因为换种子而换人": "この声はすでにクローン音声なので、シードが変わっても別人にはなりません",
+    "台词库里没有这个角色名": "セリフ帳にそのキャラクター名はありません",
+    "先给这个角色选好原文的音色": "先にこのキャラクターの原文の声を選んでください",
+    "台词库正在生成，等它跑完再生成身份音频": "セリフ帳を生成中です。終わってから基準音声を作ってください",
+    "这个引擎不能克隆，没法做身份音频": "このエンジンはクローンできないため、基準音声を作れません",
+    "这个角色还没选音色": "このキャラクターはまだ声が選ばれていません",
+    "台词库正在生成，等它跑完再导出字幕时间": "セリフ帳を生成中です。終わってから字幕タイミングを書き出してください",
+    "语言代号要是两个小写字母，比如 ja、en、zh": "言語コードは小文字 2 文字です（ja、en、zh など）",
+    "角色代号只能用小写英文字母、数字和下划线，且以字母开头，最多 24 个字符": "キャラクターコードは英小文字・数字・アンダースコアのみ、英字で始めて 24 文字までです",
+    "文件不是 UTF-8 编码。用 Excel 时请选「CSV UTF-8」另存": "ファイルが UTF-8 ではありません。Excel では「CSV UTF-8」で保存し直してください。",
+    "CSV 是空的": "CSV が空です",
+    "先写个名字。": "先に名前を入力してください。",
+    "先在上面写一句，才能看读音。": "上に文を入力すると読みを表示できます。",
+    "关闭详情": "詳細を閉じる",
+    "删除克隆音色": "クローンした声を削除",
+    "参考录音会从硬盘上删掉。": "参照録音はディスクから削除されます。",
+    "这些角色在用它，删了就不能用了：": "次のキャラクターが使っていて、削除すると使えなくなります：",
+    "原文不能是空的。要去掉这句，在剧本里删掉它再导入一次。": "原文は空にできません。この行をなくすには、台本から消してもう一度読み込んでください。",
+    "原文换了声音，身份音频过期了：点「重做身份音频」，其他语言才会跟着变。": "原文の声が変わったため、基準音声が古くなっています。「基準音声を作り直す」を押すと、ほかの言語も追従します。",
+    "另存为：": "別名で保存：",
+    "新建台词库：": "新しいセリフ帳：",
+    "台词库正在生成，等它跑完再做身份音频": "セリフ帳を生成中です。終わってから基準音声を作ってください",
+    "另一个台词库正在生成，一次只能跑一个": "別のセリフ帳を生成中です。一度に 1 つしか実行できません",
+    "台词改过了，之前的听写结果不算数": "セリフが変わったため、前の聞き取り結果は無効です",
+    "已停止，已经生成的版本都留着。": "停止しました。作成済みのテイクは残っています。",
+    "开始时间（秒）": "開始時刻（秒）",
+    "把改过的剧本并进当前台词库：只有改过的句子会变成需重做。要开一份新的，用 ⋯ 里的「新建台词库」。": "直した台本をこのセリフ帳に取り込みます。変わった行だけが再生成の対象になります。新しく始めるときは ⋯ メニューの「新しいセリフ帳」を使ってください。",
+    "服务器回了看不懂的内容": "サーバーから読み取れない応答が返りました",
+    "这种语言的台词清空了：下面是旧版本，连播和导出都会跳过。": "この言語のセリフは消されています。下は古いテイクで、連続再生と書き出しでは飛ばします。",
+    "选了「自己描述声音」：先在声音描述里写几句这个人的声音是什么样的。": "「声を自分で説明する」を選んでいます。先に声の説明欄に、この人の声の特徴を書いてください。",
+    "换视频": "動画を差し替え",
+    "移除视频": "動画を外す",
+    "生成好了，正在播放。": "生成しました。再生しています。",
+    "这一类还没有素材。": "この種類の素材はまだありません。",
     /* v0.3 多语言台词库 */
     "语言": "言語",
     "加一种语言": "言語を追加",
@@ -1169,8 +1353,6 @@
     "新导入的台词库会用「试音」页当前选的语言：": "新しく読み込むセリフ帳は「試し録り」ページで選んでいる言語を使います：",
     "生成的语音会出现在这里，也会存进 outputs 文件夹。": "生成した音声はここに表示され、outputs フォルダにも保存されます。",
     "还没有角色。生成一句满意的，在「刚生成的」或左下角「记录」里点「存成角色」。": "キャラクターはまだありません。気に入った音声ができたら「生成したばかり」か左下の「履歴」で「キャラクターとして保存」を押してください。",
-    "还没有素材。先去「试音」或「台词库」做几条，做完会自动出现在这里。": "素材がまだありません。「試し録り」か「セリフ帳」でいくつか作ると、ここに表示されます。",
-    "还没有音频。先去「试音」或「台词库」生成一些。": "音声がまだありません。先に「試し録り」か「セリフ帳」で生成してください。"
   };
 
   /* 夹着数字的拼接串没法整串当键（「语音 · 7.4s」里的秒数每次都不一样），
@@ -1178,6 +1360,7 @@
      命中的规则都跑一遍，因为一个串里可能有好几段中文。
      替换完就不再含中文，所以反复跑也不会出错。 */
   var PATTERNS = [
+    [/^生成 1 句$/,              { en: "Generate 1 line", ja: "1 行を生成" }],
     [/^生成 (\d+) 句$/,          { en: "Generate $1 lines", ja: "$1 行を生成" }],
     [/^试听第 (\d+) 版$/,        { en: "Play take $1", ja: "テイク $1 を試聴" }],
     [/^第 (\d+) 版$/,            { en: "Take $1", ja: "テイク $1" }],
@@ -1223,8 +1406,8 @@
                            ja: "うち $1 テイクに読み間違いの疑い（「表示」で「読み間違いの疑い」を選択）。" }],
     [/^导出了 (\d+) 句。/, { en: "Exported $1 lines. ", ja: "$1 行を書き出しました。" }],
     [/没导出 (\d+) 句，原因写在 zip 里的「导出说明.txt」。/,
-                         { en: "$1 not exported; the reasons are in 导出说明.txt inside the zip.",
-                           ja: "$1 行は書き出していません。理由は zip 内の「导出说明.txt」にあります。" }],
+                         { en: "$1 not exported; the reasons are in export-notes.txt inside the zip.",
+                           ja: "$1 行は書き出していません。理由は zip 内の「書き出し説明.txt」にあります。" }],
     [/^只显示了前 (\d+) 句，用上面的「只看」缩小范围。$/,
                          { en: "Showing the first $1 lines. Use “Show only” above to narrow the list.",
                            ja: "最初の $1 行だけ表示しています。上の「表示」で絞り込んでください。" }],
@@ -1247,6 +1430,54 @@
                          { en: "First generate and pick at least one line (3 s or longer) for “$1”, then lock the voice.",
                            ja: "先に「$1」のセリフを 1 行以上（3 秒以上）生成して決定してから、声を固定してください。" }],
 
+    [/（「只看」选「已从剧本删除」可以看到）/, { en: " (pick “Removed from script” under Show only)", ja: "（絞り込みで「台本から削除」を選ぶと見られます）" }],
+    [/。跳过 (\d+) 处：/, { en: ". Skipped $1: ", ja: "。スキップ $1 件：" }],
+    [/^导出了 (\d+) 个音频。/, { en: "Exported $1 audio files. ", ja: "$1 件の音声を書き出しました。" }],
+    [/没导出 (\d+) 个，原因写在 zip 里的「导出说明.txt」。/, { en: "$1 not exported; the reasons are in export-notes.txt inside the zip.", ja: "$1 件は書き出していません。理由は zip 内の「書き出し説明.txt」にあります。" }],
+    [/^「(.*)」（([\d.]+) 秒处）的音频文件已经不在了，先把这段从时间轴移除。$/, { en: "The audio file for “$1” (at $2 s) is gone. Remove that clip from the timeline first.", ja: "「$1」（$2 秒の位置）の音声ファイルが見つかりません。先にそのクリップをタイムラインから外してください。" }],
+    [/^「(.*)」不是视频文件。$/, { en: "“$1” is not a video file.", ja: "「$1」は動画ファイルではありません。" }],
+    [/^已删除台词库「(.*)」。$/, { en: "Deleted library “$1”.", ja: "セリフ帳「$1」を削除しました。" }],
+    [/^已套用角色「(.*)」的语言、声音和参数。改声音或换语言就会取消角色。$/, { en: "Applied character “$1”: its language, voice and settings. Changing the voice or language drops the character.", ja: "キャラクター「$1」の言語・声・設定を適用しました。声か言語を変えるとキャラクターは外れます。" }],
+    [/^已存成角色「(.*)」$/, { en: "Saved as character “$1”", ja: "キャラクター「$1」として保存済み" }],
+    [/^服务器出错了（(\d+)），详情见 app_log.txt$/, { en: "Server error ($1); see app_log.txt for details", ja: "サーバーエラー（$1）。詳しくは app_log.txt を見てください" }],
+    [/^输入不对：/, { en: "Invalid input: ", ja: "入力が正しくありません：" }],
+    [/(.+) 还没有身份音频，原文以外的语言这次先跳过了。/, { en: "$1 has no identity clip yet, so languages other than the original were skipped this time. ", ja: "$1 には基準音声がないため、原文以外の言語は今回スキップしました。" }],
+    [/ 句没有译文，不会导出/, { en: " lines have no translation and will not be exported", ja: " 行は訳文がないため書き出しません" }],
+    [/^这些角色还没选声音：(.*)$/, { en: "These characters have no voice yet: $1", ja: "次のキャラクターはまだ声が選ばれていません：$1" }],
+    [/^已经有叫「(.*)」的角色了，换个名字$/, { en: "There is already a character named “$1”; pick another name", ja: "「$1」という名前のキャラクターはすでにあります。別の名前にしてください" }],
+    [/^这个克隆音色是台词库里某个角色的身份音频，不能在这里删$/, { en: "This cloned voice is a character's identity clip in a line library, so it can't be deleted here", ja: "このクローン音声はセリフ帳のキャラクターの基準音声なので、ここでは削除できません" }],
+    [/^还没有生成好的版本，先生成再校对$/, { en: "No takes yet. Generate first, then check.", ja: "まだテイクがありません。先に生成してから校正してください。" }],
+    [/ID ([^（；]+)（([a-z]{2})）：台词库里没有这句，译文没导入/g, { en: "ID $1 ($2): not in the library, translation not imported", ja: "ID $1（$2）：セリフ帳にない行なので訳文は読み込んでいません" }],
+    /* 后端发来的报错（带变量的）。整句的在上面的词典里。 */
+    [/导出好了，共 (\d+) 个文件。/g, { en: "Exported $1 files. ", ja: "$1 ファイルを書き出しました。" }],
+    [/有 (\d+) 个找不到，跳过了。/g, { en: "$1 couldn't be found and were skipped.", ja: "$1 件は見つからないためスキップしました。" }],
+    [/文本太长，最多 (\d+) 字/g, { en: "The text is too long (at most $1 characters)", ja: "テキストが長すぎます（最大 $1 文字）" }],
+    [/([^：；，。「」]+) 是上一次运行留下的，已经停掉了，请再点一次生成/g, { en: "$1 was left over from the last run and has been stopped. Click Generate again.", ja: "$1 は前回の実行の残りだったため停止しました。もう一度「生成」を押してください。" }],
+    [/([^：；，。「」]+) 还没加载好/g, { en: "$1 hasn't finished loading yet", ja: "$1 はまだ読み込み中です" }],
+    [/([^：；，。「」]+) 一小时还没加载好/g, { en: "$1 still hasn't loaded after an hour", ja: "$1 が 1 時間たっても読み込めません" }],
+    [/([^：；，。「」]+) 还没安装，请先运行 ([^：；，「」]+?)[。.]/g, { en: "$1 isn't installed. Run $2 first.", ja: "$1 がインストールされていません。先に $2 を実行してください。" }],
+    [/([^：；，。「」]+) 进程意外退出：/g, { en: "$1 stopped unexpectedly: ", ja: "$1 が予期せず終了しました：" }],
+    [/AivisSpeech 返回错误（(\d+)）：/g, { en: "AivisSpeech returned an error ($1): ", ja: "AivisSpeech がエラーを返しました（$1）：" }],
+    [/找不到音频 ([^：；，。「」]+)/g, { en: "Can't find audio $1", ja: "音声 $1 が見つかりません" }],
+    [/找不到 ([^：；，。「」]+)/g, { en: "Can't find $1", ja: "$1 が見つかりません" }],
+    [/第 (\d+) 个文件的数据有问题，请重新选择/g, { en: "File $1 is damaged; choose it again", ja: "$1 番目のファイルのデータに問題があります。選び直してください" }],
+    [/第 (\d+) 个文件太大，请用 60 MB 以内的音频/g, { en: "File $1 is too large; use audio under 60 MB", ja: "$1 番目のファイルが大きすぎます。60 MB 以内の音声を使ってください" }],
+    [/读不出第 (\d+) 个文件（([^；]*?)）。请改用 WAV、FLAC 或 OGG（MP3 可能不支持）/g, { en: "Can't read file $1 ($2). Use WAV, FLAC or OGG (MP3 may not work).", ja: "$1 番目のファイル（$2）を読み込めません。WAV・FLAC・OGG を使ってください（MP3 は非対応の場合があります）。" }],
+    [/不认识的预设：/g, { en: "Unknown preset: ", ja: "不明なプリセット：" }],
+    [/命名规则里有认不出的占位符：([^；]*?)。可用的是 /g, { en: "The naming pattern has unknown placeholders: $1. Available: ", ja: "命名ルールに不明なプレースホルダーがあります：$1。使えるのは " }],
+    [/([^：；，。「」]+) 坏了，读不出来/g, { en: "$1 is damaged and can't be read", ja: "$1 が壊れていて読み込めません" }],
+    [/([^：；，。「」]+) 的格式不对/g, { en: "$1 has the wrong format", ja: "$1 の形式が正しくありません" }],
+    [/([^：；，。「」]+) 不能用来说 ([^：；，。「」]+)/g, { en: "$1 can't speak $2", ja: "$1 では $2 を話せません" }],
+    [/文件太大，最多 (\d+) MB/g, { en: "The file is too large (at most $1 MB)", ja: "ファイルが大きすぎます（最大 $1 MB）" }],
+    [/这个台词库没有 ([^：；，。「」]+)/g, { en: "This library has no $1", ja: "このセリフ帳に $1 はありません" }],
+    [/这些角色还没有身份音频（或原文换了声音、身份音频过期了），不能生成原文以外的语言：([^；]*?)。先在角色那里点「生成身份音频」。/g, { en: "These characters have no identity clip (or the original voice changed and it's out of date), so languages other than the original can't be generated: $1. Click “Make identity clip” next to the character first.", ja: "次のキャラクターは基準音声がない（または原文の声が変わって古くなった）ため、原文以外の言語は生成できません：$1。先にキャラクターの横の「基準音声を作る」を押してください。" }],
+    [/没有可导出的句子：先生成并选定版本。/g, { en: "Nothing to export: generate and pick takes first. ", ja: "書き出せる行がありません：先に生成してテイクを決定してください。" }],
+    [/代号 ([^：；，。「」]+) 已经被别的角色用了/g, { en: "Code $1 is already used by another character", ja: "コード $1 はほかのキャラクターが使っています" }],
+    [/一次最多导入 (\d+) 句/g, { en: "At most $1 lines per import", ja: "一度に読み込めるのは $1 行までです" }],
+    [/CSV 至少要有 id 和 text 两列/g, { en: "A CSV needs at least an id and a text column (or one column per language like text_ja, text_en; a Yarn Spinner strings table also works)", ja: "CSV には少なくとも id 列と text 列が必要です（text_ja・text_en のように言語ごとの列や、Yarn Spinner の strings 表でも可）" }],
+    [/第 (\d+) 行：(原文|台词)是空的/g, { en: "row $1: empty text", ja: "$1 行目：テキストが空" }],
+    [/第 (\d+) 行：ID「([^；]*?)」为空或含有不能用的字符/g, { en: "row $1: ID “$2” is empty or has characters that can't be used", ja: "$1 行目：ID「$2」が空か、使えない文字を含んでいます" }],
+    [/ID ([^：；，。「」]+)（([^：；，。「」]+)）重复出现，只用第一次的/g, { en: "ID $1 ($2) appears twice; the first one is used", ja: "ID $1（$2）が重複しているため、最初のものを使います" }],
     /* 下面这些带数字，是计数和时长拼出来的。只在数字旁边匹配，
        免得把正文里单独的"个""段"也改掉。 */
     [/(\d)\s*秒/g,       { en: "$1 s",           ja: "$1 秒" }],
@@ -1260,7 +1491,7 @@
     [/耗时\s*/g,          { en: "took ",          ja: "所要 " }],
     /* 导出文件名预览的兜底词。两个字，低于子串替换的三字门槛，
        所以单独列一条。 */
-    [/台词/g,            { en: "line",           ja: "台詞" }]
+    [/(^|[_\-])台词(?=[_\-.]|$)/g, { en: "$1line", ja: "$1台詞" }]
   ];
 
   var DICTS = { zh: null, en: EN, ja: JA };
@@ -1269,6 +1500,8 @@
   var origText = new WeakMap();   // 文字节点 -> 原文
   var origAttr = new WeakMap();   // 元素 -> {属性: 原值}
 
+  // 两个字的词一般不做子串替换（会在词语中间乱命中），这几个不会撞、又常常夹在长句里
+  var SHORT_OK = { "显卡": 1, "内置": 1, "种子": 1 };
   var SUBS = null;
   function buildSubs() {
     SUBS = {};
@@ -1278,7 +1511,7 @@
       var list = [];
       for (var k in d) {
         // 三个字以上才参与子串替换；译文和原文相同的跳过（替了也没变化）
-        if (k.length >= 3 && d[k] !== k) list.push([k, d[k]]);
+        if ((k.length >= 3 || SHORT_OK[k]) && d[k] !== k) list.push([k, d[k]]);
       }
       list.sort(function (a, b) { return b[0].length - a[0].length; });
       SUBS[lang] = list;
@@ -1286,6 +1519,14 @@
   }
 
   function dict() { return DICTS[cur] || null; }
+
+  // 给 prompt() / confirm() 这类不在页面里的文字用：和页面上的文字走同一套翻译
+  function t(s) {
+    if (cur === "zh" || !s) return s;
+    var tmp = document.createTextNode(s);
+    swapText(tmp);
+    return tmp.nodeValue;
+  }
 
   function swapText(node) {
     var had = origText.has(node);
@@ -1336,10 +1577,12 @@
     for (var i = 0; i < ATTRS.length; i++) {
       var a = ATTRS[i];
       if (!el.hasAttribute(a)) continue;
-      var base;
-      if (saved && a in saved) {
+      var base, now = el.getAttribute(a);
+      if (saved && a in saved && (now === saved[a] || now === saved["\u0000" + a])) {
         base = saved[a];
       } else {
+        // 页面自己把属性改了（比如 title 清空、换成别的提示）：以新值为准，别把旧原文翻译了写回去
+        if (saved) { delete saved[a]; delete saved["\u0000" + a]; }
         base = el.getAttribute(a);
         if (!/[一-鿿]/.test(base)) continue;
         if (!saved) { saved = {}; origAttr.set(el, saved); }
@@ -1348,19 +1591,32 @@
       var d = dict();
       var hit = d && Object.prototype.hasOwnProperty.call(d, base.trim()) ? d[base.trim()] : null;
       var want = hit === null ? base : hit;
+      saved["\u0000" + a] = want;
       // 值没变就别写：setAttribute 即使写入相同的值也会触发 observer，
       // 而 observer 又会回到这里，不加这个判断就自己把自己转起来了。
       if (el.getAttribute(a) !== want) el.setAttribute(a, want);
     }
   }
 
+  // translate="no" 的元素里是用户写的东西（台词、角色名、台词库名……）：只翻界面，不碰内容。
+  // 子串替换不分场合，不跳过的话「这个台词库」里的「台词」都会被换掉。
+  function userContent(n) {
+    var e = n.nodeType === 1 ? n : n.parentElement;
+    return !!(e && e.closest && e.closest('[translate="no"]'));
+  }
+
   function walk(root) {
+    if (userContent(root)) return;
     if (root.nodeType === 3) { swapText(root); return; }
     if (root.nodeType !== 1) return;
     var tag = root.tagName;
     if (tag === "SCRIPT" || tag === "STYLE") return;
     swapAttrs(root);
-    var it = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+    var it = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, {
+      acceptNode: function (x) {
+        return x.nodeType === 1 && x.getAttribute("translate") === "no" ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
+      }
+    });
     var n;
     while ((n = it.nextNode())) {
       if (n.nodeType === 3) {
@@ -1391,6 +1647,7 @@
     if (cur === "zh") return;
     for (var i = 0; i < muts.length; i++) {
       var m = muts[i];
+      if (userContent(m.target)) continue;
       if (m.type === "characterData") { swapText(m.target); continue; }
       // 属性也要盯：placeholder 这类是 JS 动态设的，只看 childList 的话
       // 那些提示会一直留在中文
@@ -1410,6 +1667,7 @@
   window.SF_I18N = {
     apply: apply,
     current: function () { return cur; },
+    t: t,
     langs: [["zh", "中文"], ["en", "English"], ["ja", "日本語"]],
     start: start
   };

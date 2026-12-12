@@ -27,7 +27,8 @@ MAX_LINES = 20000
 MAX_TEXT = 5000
 ID_RE = re.compile(r"^[A-Za-z0-9_:.\-]{1,80}$")      # 导入的 ID 允许 Yarn 的 "line:xxx"
 CODE_RE = re.compile(r"^[a-z][a-z0-9_]{0,23}$")       # 角色代号：生成 ID 用，只要英文
-SPEAKER_SPLIT = re.compile(r"^([^：:\n]{1,40})[：:]\s*(.+)$", re.S)
+# 角色名里不会有句读；冒号后面紧跟数字的是时间（9:30），不是「角色名：」
+SPEAKER_SPLIT = re.compile(r"^([^：:\n。．.！!？?、，,「」『』]{1,40})[：:](?!\d)\s*(.+)$", re.S)
 
 STATUS_LABEL = {"todo": "待生成", "unpicked": "未选定", "picked": "已选定",
                 "stale": "需重做", "removed": "已从剧本删除", "notext": "没有译文"}
@@ -40,7 +41,8 @@ EMOTION_ALIASES = {"平静": "calm", "开心": "happy", "难过": "sad", "生气
                    "吃惊": "surprised", "温柔": "tender", "疲惫": "tired", "小声": "whisper", "大喊": "shout",
                    "穏やか": "calm", "嬉しい": "happy", "悲しい": "sad", "怒り": "angry", "怖い": "scared",
                    "驚き": "surprised", "優しい": "tender", "疲れ": "tired", "ささやき": "whisper", "叫び": "shout"}
-PAUSE_RE = re.compile(r"\[(\d+(?:\.\d+)?)\s*s\]", re.I)
+# [0.5s]、［0.5s］、[0.5秒]、[.5s] 都认：认不出来的标记会被当成台词念出来
+PAUSE_RE = re.compile(r"[\[［]\s*(\d*\.?\d+)\s*(?:s|秒)\s*[\]］]", re.I)
 MAX_PAUSE = 3.0
 TEXT_COL_RE = re.compile(r"^text[_\-]([a-z]{2})$")
 BARE_LANG_COLS = ("ja", "en", "zh", "ko", "fr", "es", "it", "de", "pt", "ru")
@@ -172,7 +174,8 @@ def split_pauses(text: str) -> list:
         out.append([seg, pause])
     if out and lead:
         out.insert(0, ["", lead])
-    return [(a, min(MAX_PAUSE, b)) for a, b in out] or [(text.strip(), 0.0)]
+    # 整句只有停顿标记：没有要念的字（交给生成那边报「文本不能为空」），不能把标记本身送去念
+    return [(a, min(MAX_PAUSE, b)) for a, b in out] or [(PAUSE_RE.sub("", text).strip(), 0.0)]
 
 
 # ---------------- 角色代号和 ID ----------------
@@ -228,8 +231,19 @@ def set_code(lib: dict, speaker: str, code: str) -> None:
 
 # ---------------- 读入 ----------------
 
+FORMULA_START = ("=", "+", "@")
+
+
 def _clean(s) -> str:
-    return (s or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+    s = (s or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+    if s[:1] == "'" and s[1:2] in FORMULA_START:     # 导出时为防 Excel 公式加的引号：导回来去掉
+        s = s[1:]
+    return s
+
+
+def _cell(v):
+    """台词表是给 Excel 打开的：= + @ 开头的格子会被当公式执行（=HYPERLINK 之类），前面加一个引号。"""
+    return "'" + v if isinstance(v, str) and v[:1] in FORMULA_START else v
 
 
 def split_speaker(text: str):
@@ -254,11 +268,15 @@ def parse_plain(text: str) -> list:
 
 def _decode(data) -> str:
     if isinstance(data, bytes):
-        for enc in ("utf-8-sig", "utf-16"):
+        try:
+            return data.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            pass
+        if data[:2] in (b"\xff\xfe", b"\xfe\xff"):   # 只有带 BOM 才当 UTF-16：不然 Shift-JIS / GBK 也能"解"成乱码
             try:
-                return data.decode(enc)
+                return data.decode("utf-16")
             except UnicodeDecodeError:
-                continue
+                pass
         raise ScriptError("文件不是 UTF-8 编码。用 Excel 时请选「CSV UTF-8」另存")
     return data.lstrip("﻿")
 
@@ -355,8 +373,8 @@ def merge(lib: dict, rows: list, fmt: str, source_name: str = "", text_lang: str
                 continue
             seen.add((rid, lang))
         if not text:
-            if not row.get("optional"):
-                rep["跳过"].append(f"第 {n} 行：台词是空的")
+            if not row.get("optional") or lang == p:   # 原文那格空着也要说一声（译文空着是还没翻译，正常）
+                rep["跳过"].append(f"第 {n} 行：{'原文' if lang == p else '台词'}是空的")
             items.append({"id": rid, "lang": lang, "text": "", "speaker": _clean(row.get("speaker"))[:40],
                           "direction": "", "group": "", "empty": True})
             continue
@@ -397,6 +415,10 @@ def _merge_ids(lib: dict, items: list, rep: dict, p: str) -> None:
         if f.get("empty"):
             continue                                  # 这种语言还没翻译：ID 算出现过，别的不动
         if ln is None:
+            if not has_primary and lib["lines"]:
+                # 只导译文时，台词库里没有的 ID 不能凭空新建一句没有原文的台词
+                rep["跳过"].append(f"ID {f['id']}（{f['lang']}）：台词库里没有这句，译文没导入")
+                continue
             ensure_cast(lib, f["speaker"])
             ln = _new_line(f["id"], f)
             by_id[f["id"]] = ln
@@ -428,10 +450,12 @@ def _merge_ids(lib: dict, items: list, rep: dict, p: str) -> None:
     rep["不变"] += len(touched - changed - created)
     present = set(ids)
     rest = [ln for ln in lib["lines"] if ln["id"] not in present]
-    for ln in rest:
-        if not ln.get("removed"):
-            ln["removed"] = True
-            rep["已从剧本删除"] += 1
+    if has_primary:
+        # 只有原文剧本才能判定"删掉了哪句"；译者分批交的译文里没出现的句子只是还没翻译
+        for ln in rest:
+            if not ln.get("removed"):
+                ln["removed"] = True
+                rep["已从剧本删除"] += 1
     imported = [by_id[i] for i in ids if i in by_id]
     if has_primary:
         lib["lines"] = imported + rest                # 原文决定顺序
@@ -533,11 +557,11 @@ def status(line: dict, cur_text_fp: str, cur_voice_fp) -> str:
     t = ref_take(line)
     if t is None:
         return "todo"
-    if not line.get("keep"):
-        if t.get("text_fp") != cur_text_fp:
-            return "stale"
-        if cur_voice_fp is not None and t.get("voice_fp") != cur_voice_fp:
-            return "stale"
+    # 台词改了一定要重做（锁定也一样：不然导出的音频和台词对不上）；锁定只挡「角色声音改了」
+    if t.get("text_fp") != cur_text_fp:
+        return "stale"
+    if not line.get("keep") and cur_voice_fp is not None and t.get("voice_fp") != cur_voice_fp:
+        return "stale"
     p = line.get("pick")
     return "picked" if isinstance(p, int) and 0 <= p < len(line["takes"]) else "unpicked"
 
@@ -599,8 +623,8 @@ def to_csv(lib: dict) -> str:
             continue
         texts = ln.get("texts") or {}
         perf = norm_perf(ln.get("perf"))
-        w.writerow([ln["id"], ln.get("speaker", ""), *[texts.get(x, "") for x in langs],
+        w.writerow([_cell(x) for x in [ln["id"], ln.get("speaker", ""), *[texts.get(x, "") for x in langs],
                     ln.get("direction", ""), ln.get("group", ""), *([] if multi else [ln.get("fp_lang", "")]),
                     *([perf.get("emotion", ""), perf.get("intensity", "") if perf.get("emotion") else "",
-                       perf.get("speed", "")] if has_perf else [])])
+                       perf.get("speed", "")] if has_perf else [])]])
     return "\ufeff" + buf.getvalue()     # 带 BOM，Excel 直接打开不乱码

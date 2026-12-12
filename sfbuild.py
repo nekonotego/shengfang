@@ -52,6 +52,10 @@ def request(base, path, body=None, method=None, headers=None, raw=False, timeout
             text = json.loads(text).get("detail", text)
         except (ValueError, AttributeError):
             pass
+        if isinstance(text, list):            # 422：参数超出范围
+            text = "参数不对：" + "；".join("%s %s" % ((x.get("loc") or [""])[-1], x.get("msg", "")) for x in text)
+        if "还没选声音" in str(text):
+            text = str(text) + "。命令行没法选声音：先在声坊界面的台词库里给这些角色选好声音，再跑一次。"
         raise Fail(str(text)) from None
 
 
@@ -122,6 +126,29 @@ def safe_extract(zf, out):
             dst.write(src.read())
 
 
+def stale_files(out, names):
+    """上一次导出（按旧 manifest.csv）有、这一次没有的文件。只动 manifest 里列过的，不碰文件夹里别的东西。"""
+    old = os.path.join(out, "manifest.csv")
+    if not os.path.isfile(old):
+        return []
+    import csv
+    keep = set(n.replace("\\", "/") for n in names)
+    found = []
+    try:
+        with open(old, encoding="utf-8-sig", newline="") as fh:
+            for row in csv.DictReader(fh):
+                wav = (row.get("file") or "").replace("\\", "/")
+                if not wav or wav in keep or ".." in wav.split("/"):
+                    continue
+                for ext in (".wav", ".srt", ".vtt", ".json"):
+                    f = os.path.join(out, wav[:-4] + ext)
+                    if os.path.isfile(f):
+                        found.append(f)
+    except (OSError, csv.Error):
+        return []
+    return found
+
+
 def export(base, file, args):
     q = urllib.parse.quote(file, safe="")
     body = {"preset": args.preset, "strip_prefix": not args.keep_prefix}
@@ -141,7 +168,14 @@ def export(base, file, args):
             pass
     out = args.out or os.path.join(os.getcwd(), "shengfang-" + file)
     with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        stale = stale_files(out, zf.namelist())
         safe_extract(zf, out)
+    for f in stale:                           # 剧本里删掉的句子：上次导出的文件也拿掉，不然引擎会继续导入它
+        try:
+            os.remove(f)
+            print("  删掉了上次导出、这次已经没有的：%s" % os.path.relpath(f, out))
+        except OSError:
+            pass
     print("导出 %d 句到 %s" % (rep.get("导出", 0), out))
     skipped = rep.get("没导出") or []
     if skipped:
@@ -152,7 +186,8 @@ def export(base, file, args):
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="sfbuild", description="把声坊台词库导出成游戏引擎用的音频文件夹（声坊要先开着）。")
     ap.add_argument("source", help="台词库名字，或者剧本文件（.csv / .tsv / .txt / Yarn Spinner 的 strings 表）")
-    ap.add_argument("--preset", default="ue5", help="导出预设：ue5、unity、wwise、fmod 等，和界面上的一样（默认 ue5）")
+    ap.add_argument("--preset", default="ue5", type=str.lower, choices=["ue5", "unity", "wwise", "fmod", "raw"],
+                    help="导出预设：ue5、unity、wwise、fmod、raw（原样），和界面上的一样（默认 ue5）")
     ap.add_argument("--out", help="输出文件夹（默认是当前文件夹下的 shengfang-<台词库名>）")
     ap.add_argument("--name", help="导入剧本文件时用的台词库名字（默认用文件名）")
     ap.add_argument("--lang", help="新建台词库时用的语言代码，例如 ja-irodori、en-chatterbox")
@@ -165,6 +200,8 @@ def main(argv=None):
     ap.add_argument("--allow-missing", action="store_true", help="有句子没导出也算成功（退出码 0）")
     ap.add_argument("--port", type=int, help="声坊的端口（默认自动找）")
     args = ap.parse_args(argv)
+    if args.lufs is not None and not -40 <= args.lufs <= 0:
+        ap.error("--lufs 要在 -40 到 0 之间（常用 -16 或 -23）")
     try:
         base = find_app(args.port)
         src = args.source
