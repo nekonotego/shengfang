@@ -372,7 +372,7 @@ def test_qwen_clone_gets_no_emotion_text(env):
     assert app.perf_support(s) == "no"
     assert app.apply_perf(s, {"emotion": "sad", "intensity": 2})["instruct_extra"] == ""
     s2 = {"lang": "zh-cosyvoice", "voice": "default", "speed": 1.0}
-    assert app.apply_perf(s2, {"emotion": "shout", "intensity": 3})["instruct_extra"] == "非常大声地说。"
+    assert app.apply_perf(s2, {"emotion": "shout", "intensity": 3})["instruct_extra"] == "请非常大声地说一句话。"
     s3 = {"lang": "en-qwen", "voice": "design:f_calm30", "speed": 1.0}
     assert app.apply_perf(s3, {"emotion": "tired", "intensity": 1})["instruct_extra"] == "Speak in a slightly tired tone."
 

@@ -57,6 +57,7 @@ def stats(path):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int)
+    ap.add_argument("--only", help="只测名字里含这几个字的声音，如 CosyVoice")
     a = ap.parse_args()
     base = sfbuild.find_app(a.port)
     os.makedirs(OUT, exist_ok=True)
@@ -64,6 +65,8 @@ def main():
     rows, problems = [], []
     lib = "v03perf"
     for i, (lang, voice, label) in enumerate(CASES):
+        if a.only and a.only not in label:
+            continue
         if lang not in langs:
             problems.append("没装 " + lang)
             continue

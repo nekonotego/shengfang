@@ -577,7 +577,10 @@ class CosyVoice:
             ref_lang = ref_lang or self.DEFAULT_REF_LANG
         instruct = (req.get("instruct") or "").strip()
         if instruct and "<|endofprompt|>" not in instruct:
-            # 指示语的 eop 放在末尾，官方 example.py 就是这么写的
+            # 官方 example.py 的写法是「You are a helpful assistant. 请用…说一句话。<|endofprompt|>」。
+            # 缺了开头那句，CosyVoice3 会把指示语念出来或跑飞（实测「小声」生成了 10 秒的碎片）。
+            if not instruct.lower().startswith("you are a helpful assistant"):
+                instruct = "You are a helpful assistant. " + instruct
             instruct += "<|endofprompt|>"
         tag = self.LANG_TAG.get((req.get("lang") or "zh").split("-")[0], "<|zh|>")
         pieces = []

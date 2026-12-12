@@ -2512,10 +2512,10 @@ def perf_phrase(emotion: str, intensity: int, lang: str) -> str:
     a_ja, a_zh, a_en = PERF_ADV.get(intensity, PERF_ADV[2])
     if lang == "ja":
         return f"{a_ja}{ja}話す。"
-    if lang == "zh":
+    if lang == "zh":                                   # CosyVoice3 官方示例的句式：请用…说一句话。
         if emotion in ("whisper", "shout"):
-            return f"{a_zh}{zh}地说。"
-        return f"用{a_zh}{zh}的语气说。"
+            return f"请{a_zh}{zh}地说一句话。"
+        return f"请用{a_zh}{zh}的语气说一句话。"
     if emotion == "whisper":
         return {1: "Speak softly, almost whispering.", 3: "Speak in a very quiet whisper."}.get(intensity, "Speak in a whisper.")
     if emotion == "shout":
