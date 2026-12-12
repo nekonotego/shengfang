@@ -208,44 +208,29 @@ def reading_vowels(units: list, text: str, lang: str) -> list:
     return units
 
 
-def _ja_vowels(units: list, text: str) -> None:
-    """日语：pyopenjtalk 给每个词的读音，按字所在的词分配。没装就只认假名。"""
+def _sounds(ch: str) -> bool:
+    """会念出声的字：汉字、假名、字母数字。标点和符号不出口型。"""
+    return ch.isalnum() or "\u3040" <= ch <= "\u30ff" or "\u4e00" <= ch <= "\u9fff"
+
+
+def _ja_char_vowels(text: str):
+    """日语：每个字的元音。pyopenjtalk 给每个词的读音；词里的假名（送り仮名等）元音是确定的，
+    先从读音两头扣掉，剩下的平分给词里的汉字。没装 pyopenjtalk 返回 None。"""
     try:
         import pyopenjtalk
         words = [(w["string"], w["pron"].replace("’", "")) for w in pyopenjtalk.run_frontend(text)]
     except Exception:
-        words = None
-    if not words:
-        for u in units:
-            u["vowels"] = kana_vowels(u["text"]) or (["A"] if u["text"].strip() else ["N"])
-        return
-    # 每个字属于哪个词：按顺序在原文里走
-    owner, pos = {}, 0
-    spans = []
-    for k, (surf, pron) in enumerate(words):
+        return None
+    per = [kana_vowels(ch) for ch in text]
+    pos = 0
+    for surf, pron in words:
         at = text.find(surf, pos)
-        if at < 0:
+        if at < 0 or not surf:
             continue
-        spans.append((at, at + len(surf), kana_vowels(pron)))
         pos = at + len(surf)
-    cursor = 0
-    for i, u in enumerate(units):
-        at = text.find(u["text"], cursor)
-        if at < 0:
-            continue
-        cursor = at + len(u["text"])
-        for j, (s, e, _) in enumerate(spans):
-            if s <= at < e:
-                owner.setdefault(j, []).append(i)
-                break
-    for u in units:
-        u["vowels"] = []
-    for j, idx in owner.items():
-        vs = list(spans[j][2])
-        if not vs:
-            continue
-        # 词里的假名（送り仮名等）自己的元音是确定的：先从读音两头扣掉，剩下的平分给汉字
-        own = [kana_vowels(units[i]["text"]) for i in idx]
+        idx = list(range(at, at + len(surf)))
+        vs = kana_vowels(pron)
+        own = [kana_vowels(text[i]) for i in idx]
         head = 0
         while head < len(idx) and own[head]:
             head += 1
@@ -254,20 +239,42 @@ def _ja_vowels(units: list, text: str) -> None:
             tail -= 1
         lead = sum(len(v) for v in own[:head])
         trail = sum(len(v) for v in own[tail:])
-        for n in range(head):
-            units[idx[n]]["vowels"] = own[n]
-        for n in range(tail, len(idx)):
-            units[idx[n]]["vowels"] = own[n]
-        mid = vs[lead:len(vs) - trail if trail else len(vs)] or vs
-        kanji = idx[head:tail]
+        if len(vs) >= lead + trail:                 # 两头的假名按实际读音取（「よう」读「ヨー」）
+            k = 0
+            for n in range(head):
+                per[idx[n]] = vs[k:k + len(own[n])]
+                k += len(own[n])
+            k = len(vs) - trail
+            for n in range(tail, len(idx)):
+                per[idx[n]] = vs[k:k + len(own[n])]
+                k += len(own[n])
+        mid = vs[lead:len(vs) - trail] if len(vs) > lead + trail else []
+        kanji = [i for i in idx[head:tail] if not own[idx.index(i)] and _sounds(text[i])]
+        inner_kana = [i for i in idx[head:tail] if own[idx.index(i)]]
         if not kanji:
             continue
-        per = max(1, -(-len(mid) // len(kanji)))          # 向上取整
-        for n, i in enumerate(kanji):
-            units[i]["vowels"] = mid[n * per:(n + 1) * per] if n < len(kanji) - 1 else mid[n * per:]
+        if inner_kana:                              # 汉字中间夹假名（如「乗り換え」）：粗分，整段平摊
+            mid = vs[lead:len(vs) - trail] if len(vs) > lead + trail else vs
+            kanji = [i for i in idx[head:tail] if _sounds(text[i])]
+        n = len(kanji)
+        size = max(1, -(-len(mid) // n)) if mid else 0
+        for k, i in enumerate(kanji):
+            per[i] = (mid[k * size:(k + 1) * size] if k < n - 1 else mid[k * size:]) if mid else ["A"]
+    return per
+
+
+def _ja_vowels(units: list, text: str) -> None:
+    """日语对齐单位（按词或按字都行）：把单位覆盖的那些字的元音连起来。"""
+    per = _ja_char_vowels(text)
+    cursor = 0
     for u in units:
-        if not u["vowels"]:
-            u["vowels"] = kana_vowels(u["text"]) or (["N"] if not u["text"].strip() or u["text"] in PUNCT else ["A"])
+        at = text.find(u["text"], cursor) if u["text"] else -1
+        if per is not None and at >= 0:
+            cursor = at + len(u["text"])
+            vs = [v for i in range(at, at + len(u["text"])) for v in per[i]]
+        else:
+            vs = kana_vowels(u["text"])
+        u["vowels"] = vs or (["N"] if not u["text"].strip() or u["text"] in PUNCT else ["A"])
 
 
 # ---------------------------------------------------------------- 口型序列
@@ -331,7 +338,16 @@ def _norm_for_check(text: str, lang: str) -> list:
             return lazy_pinyin("".join(chars), style=Style.NORMAL)
         except Exception:
             return chars
-    return re.findall(r"[a-z0-9']+", t.lower())
+    t = t.lower().replace("’", "'")
+    for k, v in _EN_CONTRACTIONS:
+        t = re.sub(k, v, t)
+    return re.findall(r"[a-z0-9]+", t)
+
+
+# 听写常把缩写展开或反过来（weather's ↔ weather is），两边都先展开再比
+_EN_CONTRACTIONS = [(r"\bwon't\b", "will not"), (r"\bcan't\b", "can not"), (r"\bcannot\b", "can not"),
+                    (r"\bshan't\b", "shall not"), (r"n't\b", " not"), (r"'re\b", " are"), (r"'m\b", " am"),
+                    (r"'ll\b", " will"), (r"'ve\b", " have"), (r"'d\b", " would"), (r"'s\b", " is")]
 
 
 def _edit_distance(a: list, b: list) -> int:

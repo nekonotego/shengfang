@@ -751,7 +751,12 @@ class Align:
         if audio.ndim > 1:
             audio = audio.mean(axis=1)
         res = self.aligner.align(audio=(audio, sr), text=text, language=ALIGN_LANG.get(lang, "English"))
-        items = res[0] if res and isinstance(res[0], (list, tuple)) else res
+        # 返回 [ForcedAlignResult(items=[ForcedAlignItem(text, start_time, end_time), ...])]：
+        # 日语、英语按词，中文按字
+        r = res[0] if isinstance(res, (list, tuple)) and res else res
+        items = getattr(r, "items", r)
+        if items and isinstance(items[0], (list, tuple)):
+            items = items[0]
         units = [{"text": getattr(x, "text", ""), "start": float(getattr(x, "start_time", 0) or 0),
                   "end": float(getattr(x, "end_time", 0) or 0)} for x in items]
         dur = len(audio) / sr

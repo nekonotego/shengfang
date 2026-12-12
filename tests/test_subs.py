@@ -89,3 +89,21 @@ def test_subtitle_text_cannot_break_the_file():
     vtt = subs.to_vtt(items)
     assert "a &lt; b &amp;&amp; c --&gt; d" in vtt and "上\n下" in vtt
     assert "1\n00:00:00,000 --> 00:00:01,000\na < b && c --> d\n\n2\n" in subs.to_srt(items)
+
+
+def test_japanese_word_level_units_get_all_their_vowels():
+    pytest.importorskip("pyopenjtalk")
+    text = "おはよう。今日は早いね。"
+    units = [{"text": "おはよう", "start": 0.0, "end": 0.8}, {"text": "今日", "start": 1.44, "end": 1.76},
+             {"text": "は", "start": 1.76, "end": 1.92}, {"text": "早い", "start": 1.92, "end": 2.4},
+             {"text": "ね", "start": 2.4, "end": 2.8}]
+    subs.reading_vowels(units, text, "ja")
+    assert [u["vowels"] for u in units] == [["O", "A", "O", "O"], ["O", "O"], ["A"], ["A", "A", "I"], ["E"]]
+    c = subs.cues(text, units, (0, 2.8))
+    assert c == [(0.0, 0.8, "おはよう。"), (1.44, 2.8, "今日は早いね。")]
+
+
+def test_english_contractions_are_not_misreads():
+    assert subs.check_score("No, the weather's just nice.", "No, the weather is just nice.", "en") == 0.0
+    assert subs.check_score("I can't go, we're late.", "I cannot go. We are late.", "en") == 0.0
+    assert subs.check_score("Let's go.", "Let us go.", "en") > 0      # 'let us' 不一样，照常算

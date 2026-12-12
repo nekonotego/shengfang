@@ -167,6 +167,9 @@ def main():
                 wav = stem.replace("/", "_") + ".wav"
                 with open(os.path.join(OUT, wav), "wb") as fh:
                     fh.write(z.read(stem + ".wav"))
+                for ext in (".json", ".srt"):
+                    with open(os.path.join(OUT, stem.replace("/", "_") + ext), "wb") as fh:
+                        fh.write(z.read(stem + ext))
                 r = by.get((t["id"], t["lang"]), {})
                 items.append({**t, "wav": wav, "cues": cues, "speaker": next(
                     (ln["speaker"] for ln in lib["lines"] if ln["id"] == t["id"]), ""),
@@ -188,10 +191,12 @@ def main():
         for lid, L, other in SWAPS:
             ln = next(x for x in lib2["lines"] if x["id"] == lid)
             c = ln["langs"][L]["takes"][0].get("check") or {}
+            # 改了台词，这句就是「需重做」，整句不再计「可能念错」；看版本上的标记
+            hit = ln["langs"][L]["suspect_takes"][0]
             swapped.append({"id": lid, "lang": L, "text": ln["langs"][L]["text"], "heard": c.get("heard"),
-                            "score": c.get("score"), "suspect": ln["langs"][L]["suspect"]})
-            say("  换词 %s %s 差 %s → %s" % (lid, L, c.get("score"), "抓到" if ln["langs"][L]["suspect"] else "没抓到"))
-            if not ln["langs"][L]["suspect"]:
+                            "score": c.get("score"), "suspect": hit})
+            say("  换词 %s %s 差 %s → %s" % (lid, L, c.get("score"), "抓到" if hit else "没抓到"))
+            if not hit:
                 problems.append("换了台词的 %s（%s）没被标出来" % (lid, L))
         for lid, L, other in SWAPS:
             call(base, "/api/script/%s/line" % LIB, {"id": lid, "lang": L, "text": texts[lid][L]})
