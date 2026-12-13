@@ -585,7 +585,11 @@ def worker_status(name: str) -> dict:
         except Exception:
             pass  # 进程刚启动，端口还没开
     elif proc is not None and not adopted:
-        st["error"] = f"{w['title']} 进程意外退出：{last_error(name)}"
+        if proc.returncode == 0:
+            # 退出码 0 = 收到 /shutdown 正常退出（比如别处点了「释放显存」）：是停了，不是出错
+            _procs.pop(name, None)
+        else:
+            st["error"] = f"{w['title']} 进程意外退出：{last_error(name)}"
     return st
 
 
@@ -1213,12 +1217,12 @@ SETUP_NOTES = {
     "chatterbox": "Chatterbox，英语主力（Resemble AI，MIT）。官方盲测里胜过 ElevenLabs，"
                   "5–10 秒录音就能克隆。输出带听不见的 PerTh 水印，用来标明这是 AI 生成的。",
     "qwen": "Qwen3-TTS（阿里，Apache 2.0）。负责韩语、法语、西班牙语、意大利语，"
-            "中日英也能兜底。有预设音色，也能用文字描述声音。每个模型约 4.5 GB。",
-    "irodori": "Irodori-TTS，日语主力（Aratako，MIT），能做笑声叹气这类表情。下载量较大。"
+            "中日英也能兜底。有预设音色，也能用文字描述声音。预设、描述、克隆各是一个模型，第一次用到时才下载。",
+    "irodori": "Irodori-TTS，日语主力（Aratako，MIT），能做笑声叹气这类表情。"
                "MIT 之外作者另有伦理限制：不许未经本人同意冒充别人的声音。",
     "align": "对齐与校对（阿里 Qwen3-ForcedAligner 和 Qwen3-ASR，Apache 2.0）。不是语音引擎："
              "台词库导出时给每个字算出起止时间，做字幕文件、逐字时间表和 2D 口型；"
-             "也用来听写生成的台词，找出念错的版本。不装也能导出整句字幕。约 2.5 GB。\n"
+             "也用来听写生成的台词，找出念错的版本。不装也能导出整句字幕。\n"
              "显存里一次只放一个引擎：加载它会把正在用的语音引擎先换下来。",
 }
 _installs: dict = {}
@@ -1259,12 +1263,25 @@ def install_start(name: str) -> None:
     _installs[name] = {"proc": proc, "path": path, "log": log, "started": time.time()}
 
 
+# 在 RTX 5060 Laptop（8 GB）上实测（2026-12，v0.3.1）：硬盘 = 环境 + 模型；显存 = 生成一句时的峰值。
+# 显存是加载后相对空闲时的增量，别的程序占的不算。没实测过的引擎不写，别凭估计填。
+ENGINE_FACTS = {
+    "qwen": {"disk_gb": 9.1, "disk_all_gb": 17.5, "vram_gb": 4.7},
+    "irodori": {"disk_gb": 8.4, "vram_gb": 4.7},
+    "chatterbox": {"disk_gb": 8.0, "vram_gb": 3.4},
+    "align": {"disk_gb": 8.8, "vram_gb": 3.6},
+}
+ENGINE_FACTS_GPU = "RTX 5060 Laptop 8 GB"
+
+
 @app.get("/api/engine/{name}/status")
 def engine_status(name: str):
     if name not in WORKERS:
         raise HTTPException(404, "没有这个引擎")
+    facts = ENGINE_FACTS.get(name)
     return {**worker_status(name), "key": name, "setup": WORKERS[name]["setup"],
-            "note": SETUP_NOTES.get(name, ""), "install": install_state(name)}
+            "note": SETUP_NOTES.get(name, ""), "install": install_state(name),
+            "facts": {**facts, "gpu": ENGINE_FACTS_GPU} if facts else None}
 
 
 @app.get("/api/engines")

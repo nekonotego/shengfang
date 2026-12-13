@@ -283,7 +283,11 @@ dialog.drawer::backdrop{background:rgba(0,0,0,.45)}
 .engine-card>.row:first-child{grid-column:1;flex-direction:column;align-items:flex-start;gap:4px}
 .engine-card>.note{grid-column:2;grid-row:1;background:none;padding:0;font-size:var(--fs-sm);color:var(--text-2)}
 .engine-card>.row:not(:first-child){grid-column:3;grid-row:1}
-.engine-card>.engine-log,.engine-card>p.note~p.note{grid-column:1/-1}
+/* 说明以外的提示（报错、安装结果、日志）各占一整行，放在说明下面，不能叠在第一行 */
+.engine-card>.engine-log,.engine-card>p.note~p.note,.engine-card>.engine-err{grid-column:1/-1;grid-row:auto}
+.engine-err{margin:0;padding:8px 12px;border-radius:var(--radius);background:color-mix(in oklab,var(--neg) 12%,transparent);color:var(--neg);font-size:var(--fs-xs);overflow-wrap:anywhere}
+.engine-dev{font-size:var(--fs-xs);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.engine-card>.engine-facts{grid-column:2;grid-row:2;margin:0;font-size:var(--fs-xs);font-variant-numeric:tabular-nums}
 .engine-badge{display:inline-flex;height:20px;padding:0 8px;border-radius:4px;font-size:var(--fs-xs);line-height:20px;background:var(--n-100);color:var(--text-2)}
 .engine-badge.ok{background:var(--pos-weak);color:var(--pos)}
 .engine-badge.live{background:var(--c-acc);color:var(--c-acc-ink)}
@@ -803,7 +807,7 @@ function engCard(e) {
   let badge, cls;
   if (!e.installed) { badge = ins.installing ? "安装中" : "未安装"; cls = ins.installing ? "warn" : "off"; }
   /* 「在显存里」和「只是装好了」要一眼分得开 */
-  else if (e.ready) { badge = "在显存里 · " + (e.device === "cpu" ? "CPU" : (e.gpu || "显卡")); cls = "live"; }
+  else if (e.ready) { badge = e.device === "cpu" ? "已加载 · CPU" : "在显存里"; cls = "live"; }
   else if (e.running || state.engLoading[e.key]) { badge = "加载中"; cls = "warn"; }
   else { badge = "已安装"; cls = "off"; }
   const d = document.createElement("div");
@@ -817,12 +821,21 @@ function engCard(e) {
   tag.className = "engine-badge " + cls;
   tag.textContent = badge;
   head.append(left, tag);
+  /* 显卡全名很长：放在标签下面一行小字里，不塞进标签 */
+  if (e.ready && e.gpu) head.append(el("span", { className: "muted engine-dev", textContent: e.gpu, title: e.gpu }));
   d.append(head);
   if (e.note) {
     const n = document.createElement("p");
     n.className = "note";
     n.textContent = e.note;
     d.append(n);
+  }
+  /* 实测的硬盘和显存：装之前就能判断这台电脑放不放得下 */
+  if (e.facts) {
+    const f = e.facts;
+    d.append(el("p", { className: "muted engine-facts" },
+      "硬盘约 " + f.disk_gb + " GB" + (f.disk_all_gb ? "（三种模式都用过约 " + f.disk_all_gb + " GB）" : "")
+      + " · 显存约 " + f.vram_gb + " GB", el("span", { textContent: "（" + f.gpu + " 实测）" })));
   }
   const row = document.createElement("div");
   row.className = "row";
@@ -845,13 +858,13 @@ function engCard(e) {
     };
     row.append(b);
   } else if (e.ready) {
-    const b = el("button", { type: "button", className: "ghost", textContent: "释放显存", "aria-label": "释放显存：" + e.title });
+    const b = el("button", { type: "button", textContent: "释放显存", "aria-label": "释放显存：" + e.title });
     b.onclick = async () => {
       b.disabled = true;
       try { await api("/api/engine/" + e.key + "/stop", "POST"); } catch (err) { $("engMsg").textContent = err.message; }
       refreshEngines();
     };
-    if (e.load_seconds) row.append(el("span", { className: "muted", textContent: "加载用了 " + e.load_seconds + " 秒" }));
+    if (e.load_seconds) row.append(el("span", { className: "muted", textContent: "加载用了 " + Math.round(e.load_seconds) + " 秒" }));
     row.append(b);
   }
   if (row.children.length) d.append(row);
@@ -869,7 +882,7 @@ function engCard(e) {
   }
   if (e.installed && e.error) {
     const er = document.createElement("p");
-    er.className = "note";
+    er.className = "engine-err";
     er.textContent = e.error;
     d.append(er);
   }
