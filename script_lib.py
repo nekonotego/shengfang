@@ -43,6 +43,14 @@ EMOTION_ALIASES = {"平静": "calm", "开心": "happy", "难过": "sad", "生气
                    "驚き": "surprised", "優しい": "tender", "疲れ": "tired", "ささやき": "whisper", "叫び": "shout"}
 # [0.5s]、［0.5s］、[0.5秒]、[.5s] 都认：认不出来的标记会被当成台词念出来
 PAUSE_RE = re.compile(r"[\[［]\s*(\d*\.?\d+)\s*(?:s|秒)\s*[\]］]", re.I)
+# Irodori v5 的演技标签：[soft giggle] 这种英文自由描述，和 <soft>...</soft> 七个范围标签。
+# 不会被念出来，所以字幕、对齐、校对、别的引擎都要先去掉它们。v0.3 以前用的 emoji 也一样。
+TAG_RE = re.compile(r"\[[A-Za-z][^\[\]\n]{0,80}\]|</?(?:whisper|emphasis|soft|fast|slow|stress|forceful)>")
+EMOJI_RE = re.compile("[\U0001F000-\U0001FAFF\uFE0F\u200D]+")
+
+
+def strip_tags(text: str) -> str:
+    return re.sub(r"[ \t]{2,}", " ", EMOJI_RE.sub("", TAG_RE.sub("", text or ""))).strip()
 MAX_PAUSE = 3.0
 TEXT_COL_RE = re.compile(r"^text[_\-]([a-z]{2})$")
 BARE_LANG_COLS = ("ja", "en", "zh", "ko", "fr", "es", "it", "de", "pt", "ru")

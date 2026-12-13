@@ -36,7 +36,7 @@ person talking, not like an AI reading aloud.
 |---|---|
 | OS | **Windows 10 / 11 only** (no macOS, no Linux) |
 | GPU | **NVIDIA** with a driver that supports CUDA 12.8 (tested; **8 GB VRAM is enough**). **AMD** Radeon and **Intel** Arc: experimental, see [GPU support](#gpu-support). No GPU: every engine still runs on the CPU, slowly |
-| Disk | about 23 GB for all four engines, plus about 4.5 GB more the first time you clone a voice with Qwen3-TTS. Each engine is optional — install only the languages you need |
+| Disk | about 21 GB for all four engines, plus about 4.5 GB more the first time you clone a voice with Qwen3-TTS. Each engine is optional — install only the languages you need |
 | Network | only for the first launch and for downloading engines; after that it works offline |
 | Python | not needed for the release download. Only on PCs with Smart App Control turned on, install a signed Python from python.org (see [Install notes](#install-notes-or-why-the-setup-scripts-look-the-way-they-do)) |
 
@@ -130,9 +130,9 @@ folder); pass `--allow-missing` to accept that.
 |---|---|
 | OS | Windows 10 / 11 only (AMD needs Windows 11). macOS and Linux are not supported: the setup and launch scripts are Windows-specific. `start.command` is an old macOS launcher kept for reference; it has never been tested with the current engines. |
 | GPU | NVIDIA with CUDA 12.8 support (AMD and Intel: see [GPU support](#gpu-support)). 8 GB VRAM is enough: only one engine stays
-        resident at a time, and the heaviest (Irodori-TTS and Qwen3-TTS) peak around 4.7 GB while generating.
+        resident at a time, and the heaviest (Qwen3-TTS) peaks around 4.7 GB while generating.
         Developed on an RTX 5060 Laptop (sm_120, 7.9 GB). |
-| Disk | 22.8 GB measured with all four engines installed, models included. Qwen3-TTS voice cloning downloads one more model (the Base model, about 4.5 GB) the first time it is used |
+| Disk | about 21 GB with all four engines installed, models included. Qwen3-TTS voice cloning downloads one more model (the Base model, about 4.5 GB) the first time it is used |
 | Python | Not needed for the release: `Shengfang.exe` fetches its own on first launch. On a PC with Smart App Control enforcing, install the signed Python 3.10 and 3.12 from python.org and use `start.bat` instead (see the install notes below). From source: 3.10+; the setup scripts build their own isolated environments |
 
 Without a GPU the four engines run on the CPU. On the development laptop one test line took
@@ -214,7 +214,7 @@ the app while an engine downloads.
 |---|---|
 | Irodori-TTS | Japanese — the one worth having |
 | Chatterbox | English — MIT; Resemble AI reports it beat ElevenLabs in their blind tests |
-| CosyVoice 3 | Chinese — Alibaba reports 0.81% CER; 18 dialects |
+| CosyVoice 3 | Chinese — Alibaba reports 0.81% CER for the RL weights Shengfang uses; 18 dialects |
 | Qwen3-TTS | Korean, French, Spanish, Italian — and a fallback for zh/ja/en |
 
 The equivalent scripts (`setup_irodori.bat`, `setup_chatterbox.bat`,
@@ -305,10 +305,30 @@ in the text or the prompt text. Omit it and a worker thread dies, after which th
 reports the thoroughly unhelpful *"Kernel size can't be greater than actual input size"*.
 Everything before the token is treated as system context; the reference transcript goes after it.
 
-**Three files of the CosyVoice download are skipped**, saving about 4 GB: `llm.rl.pt` (never
-referenced), `speech_tokenizer_v3.batch.onnx` (only used when the `onnx_path` environment
-variable is set) and `flow.decoder.estimator.fp32.onnx` (only needed to build a TensorRT
-engine). Set `SF_COSY_FULL=1` before running the setup if you want the complete set.
+**CosyVoice uses the RL weights, and three files of its download are skipped.** CosyVoice's
+code only loads `llm.pt`, so `fetch_cosyvoice.py` downloads the RL version `llm.rl.pt` (Alibaba
+reports 0.81% CER against 1.21% for the base LLM; speaker similarity 77.4 against 78.0) and
+renames it to `llm.pt`; the base LLM is not downloaded, so the swap costs no extra space.
+`llm.variant.txt` records which one is in place. Also skipped: `speech_tokenizer_v3.batch.onnx`
+(only used when the `onnx_path` environment variable is set) and
+`flow.decoder.estimator.fp32.onnx` (only needed to build a TensorRT engine). Set
+`SF_COSY_FULL=1` before running the setup if you want the complete set (the base LLM is then
+kept as `llm.base.pt`).
+
+**Irodori-TTS v5 runs on Python 3.10.** Its code asks for 3.12 because of one line (a PEP 695
+generic function). Every other engine is on 3.10, and environments on the same Python share one
+copy of PyTorch through hardlinks; a 3.12 environment would store a second copy (about 4 GB).
+`irodori_compat.py` rewrites that line with `TypeVar` and relaxes `requires-python` right after
+the pinned checkout. On NVIDIA the worker loads the author's INT8 weights
+(`Irodori-TTS-v5-Small-Quantized/int8-weight-only`, 1.4 GB instead of 4.7 GB): on 12 test lines
+it used 2.9 GB of VRAM against 3.8 GB, loaded in 42 s against 108 s, ran at the same speed, and
+the speech recogniser heard the same words apart from homophones. Other GPUs and the CPU load the
+full weights, which the author has not validated INT8 on. `SF_IRODORI_MODEL` overrides the choice.
+
+**Irodori v5 tags.** Text may carry `[soft giggle]`-style English tags and the seven scoped tags
+(`<soft>…</soft>` and so on). The worker keeps tags whole when it splits long text and re-opens a
+scoped tag in the next chunk; subtitles, alignment, the misreading check and every other engine
+get the text with the tags removed. Emoji inserted by v0.3.1 and earlier are mapped to tags.
 
 **The `.bat` files are ASCII-only on purpose.** Non-ASCII bytes in a batch file are read
 through the OEM code page, and on a machine where that is not 936 the mis-decoding can break
@@ -350,19 +370,19 @@ Measured on an RTX 5060 Laptop (8 GB), November–December 2026:
 
 | | first load | per generation |
 |---|---|---|
-| Japanese (Irodori v4.1-Small) | about 1 min | real-time or faster |
+| Japanese (Irodori v5-Small, INT8) | about 45 s | about 2.5× the length of the audio (40 sampling steps) |
 | English (Chatterbox) | about 2 min | about 5× the length of the audio |
 | Chinese (CosyVoice 3) | about 3.5 min | first line about 7× the audio length (warm-up included; later lines not measured yet) |
 | Korean / French / Spanish / Italian (Qwen3-TTS) | about 30 s | about 1.3× real-time |
 
-Memory and disk, measured on the same machine in December 2026 (v0.3.1). VRAM is the peak while
+Memory and disk, measured on the same machine in December 2026 (v0.3.1; Irodori in v0.3.2). VRAM is the peak while
 generating one line, on top of what other programs use; disk is the engine's environment plus its
 models if you install only that engine (engines installed together share some files). The Engines
 page shows the same numbers.
 
 | | VRAM | disk |
 |---|---|---|
-| Irodori-TTS | about 4.7 GB | about 8.4 GB |
+| Irodori-TTS | about 3.6 GB | about 6.8 GB |
 | Chatterbox | about 3.4 GB | about 8.0 GB |
 | CosyVoice 3 | about 3.5 GB | about 11 GB |
 | Qwen3-TTS | about 4.7 GB | about 9.1 GB (17.5 GB once preset, description and cloning have all been used) |
@@ -423,7 +443,7 @@ non-commercial models were left out, are in [THIRD_PARTY.md](THIRD_PARTY.md).
 |---|---|
 | 系统 | **只支持 Windows 10 / 11**（不支持 macOS、Linux） |
 | 显卡 | **NVIDIA**（驱动支持 CUDA 12.8，已测试，**8 GB 显存够用**）；**AMD** Radeon 和 **Intel** Arc 为实验性支持；没有显卡也能用 CPU 跑，只是慢 |
-| 硬盘 | 四个引擎全装约 23 GB；第一次用 Qwen3-TTS 克隆声音时还要再下载约 4.5 GB。引擎都可以按需只装需要的语言 |
+| 硬盘 | 四个引擎全装约 21 GB；第一次用 Qwen3-TTS 克隆声音时还要再下载约 4.5 GB。引擎都可以按需只装需要的语言 |
 | 网络 | 只有第一次启动和下载引擎时需要，之后离线可用 |
 | Python | 下载发布版不需要。只有开着「智能应用控制」的电脑，需要装 python.org 的签名版 Python（见下文） |
 
@@ -451,9 +471,9 @@ non-commercial models were left out, are in [THIRD_PARTY.md](THIRD_PARTY.md).
 
 | | 引擎 | 许可 | 特点 |
 |---|---|---|---|
-| 日语 | Irodori-TTS v4.1 | MIT | 表情丰富，能做笑声叹气 |
+| 日语 | Irodori-TTS v5 | MIT | 表情丰富，能做笑声叹气，文本里写标签控制演法 |
 | 英语 | Chatterbox | MIT | 官方盲测胜过 ElevenLabs，几秒录音就能克隆 |
-| 中文 | CosyVoice 3 | Apache-2.0 | 官方公布字错率 0.81%，18 种方言 |
+| 中文 | CosyVoice 3（RL 版） | Apache-2.0 | 官方公布字错率 0.81%，18 种方言 |
 | 韩/法/西/意 | Qwen3-TTS | Apache-2.0 | 22 个预设音色，中日英也能兜底 |
 
 另外带一个 Kokoro 用来快速预览时序，它不像真人——其他几个就是为这个加的。
@@ -473,7 +493,7 @@ non-commercial models were left out, are in [THIRD_PARTY.md](THIRD_PARTY.md).
 再按命名规则打包。
 
 **硬件**：**只支持 Windows**（Windows 10/11；AMD 需要 Windows 11），不支持 macOS 和 Linux——安装和启动脚本只为 Windows 写。显卡以支持 CUDA 12.8 的 NVIDIA 为准，AMD 和 Intel 为实验性支持（见上方「显卡支持」）。8 GB 显存够用——同一时间只加载一个
-引擎，最重的 Irodori-TTS 和 Qwen3-TTS 生成时峰值约 4.7 GB。四个引擎全装约 23 GB（含模型）。
+引擎，最重的 Qwen3-TTS 生成时峰值约 4.7 GB。四个引擎全装约 21 GB（含模型）。
 开发机是 RTX 5060 Laptop（sm_120，7.9 GB）。
 
 **安装**：下载发布的文件夹，解压到任意位置，双击 `Shengfang.exe`。**连 Python 都不用装**——
@@ -530,7 +550,7 @@ non-commercial models were left out, are in [THIRD_PARTY.md](THIRD_PARTY.md).
 |---|---|
 | OS | **Windows 10 / 11 のみ**（macOS・Linux には非対応） |
 | GPU | **NVIDIA**（CUDA 12.8 対応ドライバー、動作確認済み、**VRAM 8 GB で足ります**）。**AMD** Radeon と **Intel** Arc は実験的サポート。GPU がなくても CPU で動きますが遅くなります |
-| ディスク | 4 つのエンジンすべてで約 23 GB。Qwen3-TTS で初めて声をクローンするときに、さらに約 4.5 GB をダウンロードします。エンジンは必要な言語の分だけ入れれば十分です |
+| ディスク | 4 つのエンジンすべてで約 21 GB。Qwen3-TTS で初めて声をクローンするときに、さらに約 4.5 GB をダウンロードします。エンジンは必要な言語の分だけ入れれば十分です |
 | ネットワーク | 初回起動とエンジンのダウンロード時だけ必要。その後はオフラインで使えます |
 | Python | 配布版には不要です。スマート アプリ コントロールが有効なパソコンだけ、python.org の署名付き Python が必要です（下記参照） |
 
@@ -559,9 +579,9 @@ non-commercial models were left out, are in [THIRD_PARTY.md](THIRD_PARTY.md).
 
 | | エンジン | ライセンス | 特徴 |
 |---|---|---|---|
-| 日本語 | Irodori-TTS v4.1 | MIT | 表情豊かで、笑いやため息も出せる |
+| 日本語 | Irodori-TTS v5 | MIT | 表情豊かで、笑いやため息も出せる。テキスト内のタグで演技を指定 |
 | 英語 | Chatterbox | MIT | 開発元のブラインド評価で ElevenLabs を上回る。数秒の録音で複製 |
-| 中国語 | CosyVoice 3 | Apache-2.0 | 公式発表の文字誤り率 0.81%、方言 18 種 |
+| 中国語 | CosyVoice 3（RL 版） | Apache-2.0 | 公式発表の文字誤り率 0.81%、方言 18 種 |
 | 韓・仏・西・伊 | Qwen3-TTS | Apache-2.0 | プリセット音声 22 種。中日英にも使える |
 
 ほかにタイミング確認用の Kokoro も入っていますが、人の声には聞こえません。
@@ -586,8 +606,8 @@ Enter でセリフ編集と、キーボードだけで進められます。コ�
 命名規則どおりにまとめます。
 
 **動作環境**：**Windows 専用**（Windows 10/11。AMD は Windows 11 が必要）です。macOS と Linux には対応していません。セットアップと起動のスクリプトが Windows 向けだからです。GPU は CUDA 12.8 対応の NVIDIA が基準で、AMD と Intel は実験的サポートです（上の「GPU サポート」を参照）。同時に読み込まれる
-エンジンは一つだけなので VRAM は 8 GB で足ります（最も重い CosyVoice 3 が約 3.5 GB）。
-四つすべて入れるとモデルを含めて約 23 GB。開発機は RTX 5060 Laptop（sm_120、7.9 GB）です。
+エンジンは一つだけなので VRAM は 8 GB で足ります（最も重い Qwen3-TTS が生成時のピークで約 4.7 GB）。
+四つすべて入れるとモデルを含めて約 21 GB。開発機は RTX 5060 Laptop（sm_120、7.9 GB）です。
 
 **インストール**：配布フォルダをダウンロードし、好きな場所に展開して `Shengfang.exe` を
 ダブルクリックするだけです。**Python も必要ありません。** 初回だけ小さなウィンドウが開いて

@@ -731,7 +731,8 @@ function filePickInit() {
 }
 filePickInit();
 const T = (s) => (window.SF_I18N && SF_I18N.t ? SF_I18N.t(s) : s);   // 对话框里的文字也要跟界面语言走
-const EMOJIS = [["🤭", "笑"], ["😮‍💨", "叹气"], ["⏸️", "停顿"], ["👂", "耳语"], ["🥺", "颤声"], ["😭", "哭腔"], ["😪", "犯困"], ["🫶", "温柔"]];
+// Irodori v5 的标签（英文写在方括号里，不会被念出来）。v0.3 以前插的 emoji 由引擎自动换成这些。
+const EMOJIS = [["[soft giggle]", "笑"], ["[breathy sigh]", "叹气"], ["[pause]", "停顿"], ["[whispering]", "耳语"], ["[trembling voice]", "颤声"], ["[tearful, sobbing]", "哭腔"], ["[sleepy, drowsy]", "犯困"], ["[gentle, tender]", "温柔"]];
 const FIRST_RUN = { qwen: "第一次使用会从 Hugging Face 下载模型（每个约 4.5 GB）。建议用显卡，CPU 上会很慢。", irodori: "第一次使用会从 Hugging Face 下载模型。建议用显卡，CPU 上会很慢。", sfx: "第一次加载约 3.4 GB 的模型，可能要几分钟。", music: "第一次使用会下载约 10 GB 的模型，可能要十几分钟。" };
 const state = { langs: [], lang: null, voice: {}, busy: false, timer: null, sex: "all", kokoroVoices: [], loadStart: {}, engLoading: {}, clones: [], presets: {}, cat: {}, engTimer: null, tab: "stage", chars: [], char: "" };
 
