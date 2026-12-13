@@ -116,9 +116,54 @@ QWEN_MODELS = {
 QWEN_LANG = {"ja": "Japanese", "en": "English", "zh": "Chinese", "ko": "Korean",
              "fr": "French", "es": "Spanish", "it": "Italian",
              "de": "German", "ru": "Russian", "pt": "Portuguese"}
-IRODORI_MODEL = "Aratako/Irodori-TTS-v4.1-Small"
-IRODORI_CHARS = int(os.environ.get("IRODORI_CHARS", "120"))   # 每段字数上限（模型单次上限 30 秒）
+# Irodori-TTS v5-Small（MIT）。NVIDIA 显卡用作者发布的 INT8 权重：1.4 GB，原版 4.7 GB；
+# 别的显卡和 CPU 没被作者验证过 INT8，用原版。SF_IRODORI_MODEL 可以改成别的变体。
+IRODORI_MODEL_FULL = "Aratako/Irodori-TTS-v5-Small"
+IRODORI_MODEL_INT8 = "Aratako/Irodori-TTS-v5-Small-Quantized/int8-weight-only"
+IRODORI_CHARS = int(os.environ.get("IRODORI_CHARS", "200"))   # 每段字数上限（v5 单次上限 60 秒）
 IRODORI_BATCH = int(os.environ.get("IRODORI_BATCH", "3"))     # 一次合并几段
+# v5 的标签：[...] 里是英文的自由描述（表情、笑声、停顿……），<soft>...</soft> 这七个是成对的范围标签。
+IRODORI_SCOPED = ("whisper", "emphasis", "soft", "fast", "slow", "stress", "forceful")
+IRODORI_TAG_RE = re.compile(r"\[[A-Za-z][^\[\]\n]{0,80}\]|</?(?:%s)>" % "|".join(IRODORI_SCOPED))
+# v0.3 及以前的「插入表现」按钮插的是 v4.1 认的 emoji：换成 v5 的标签，老台词不用改
+IRODORI_EMOJI_TAGS = {"🤭": "[soft giggle]", "😮‍💨": "[breathy sigh]", "⏸️": "[pause]", "⏸": "[pause]",
+                      "👂": "[whispering]", "🥺": "[trembling voice]", "😭": "[tearful, sobbing]",
+                      "😪": "[sleepy, drowsy]", "🫶": "[gentle, tender]"}
+EMOJI_RE = re.compile("[\U0001F000-\U0001FAFF\uFE0F\u200D]+")   # 不动 ♪ ☆ 这类日文台词常用的符号
+
+
+def irodori_text(text):
+    """老 emoji 换成 v5 标签，认不出的 emoji 去掉（v5 会把它当字念或者忽略，结果说不准）。"""
+    for e, tag in IRODORI_EMOJI_TAGS.items():
+        text = text.replace(e, tag)
+    return EMOJI_RE.sub("", text)
+
+
+def split_tagged(text, limit):
+    """和 split_sentences 一样切段，但标签算一个字、不会被从中间切开；
+    范围标签跨段时，在段尾补上收尾标签、下一段开头重新打开，每段都是完整的。"""
+    tags = []
+
+    def hide(m):
+        tags.append(m.group(0))
+        return chr(0xE000 + len(tags) - 1)
+    hidden = IRODORI_TAG_RE.sub(hide, text)
+    chunks = [re.sub("[\uE000-\uF8FF]", lambda m: tags[ord(m.group(0)) - 0xE000], c)
+              for c in split_sentences(hidden, limit)]
+    out, carry = [], []
+    for c in chunks:
+        c = "".join("<%s>" % t for t in carry) + c
+        stack = []
+        for m in re.finditer(r"<(/?)(%s)>" % "|".join(IRODORI_SCOPED), c):
+            if m.group(1):
+                if m.group(2) in stack:
+                    stack.remove(m.group(2))
+            else:
+                stack.append(m.group(2))
+        c += "".join("</%s>" % t for t in reversed(stack))
+        out.append(re.sub(r"<(%s)>\s*</\1>" % "|".join(IRODORI_SCOPED), "", c).strip())
+        carry = stack
+    return [c for c in out if c]
 
 
 def _break_long(part, limit):
@@ -612,37 +657,41 @@ class CosyVoice:
 # ---------------- Irodori-TTS ----------------
 
 class Irodori:
+    """Irodori-TTS v5：声音来自参考录音或「声音描述」（二选一），演法来自「风格描述」和文中的标签。"""
+
     def load(self):
         if not args.repo:
             raise RuntimeError("缺少 --repo")
         repo = os.path.abspath(args.repo)
+        if not os.path.isfile(os.path.join(repo, "irodori_tts", "request.py")):
+            # 0.3.1 及以前装的是 v4.1 的代码，和 v5 的模型不兼容
+            raise RuntimeError("Irodori 还是旧版（v4.1）：请重新运行一次 setup_irodori，升级到 v5")
         os.chdir(repo)
         sys.path.insert(0, repo)
-        from irodori_tts.inference_runtime import (InferenceRuntime, RuntimeKey, default_runtime_device,
-                                                   download_hf_checkpoint)
+        from irodori_tts.inference_runtime import InferenceRuntime, RuntimeKey, download_hf_checkpoint
         device = pick_device()
-        ckpt = download_hf_checkpoint(IRODORI_MODEL)
-        self.runtime = InferenceRuntime.from_key(RuntimeKey(checkpoint=str(ckpt), model_device=str(device), codec_device=str(device)))
+        model = os.environ.get("SF_IRODORI_MODEL") or (
+            IRODORI_MODEL_INT8 if device == "cuda" and is_nvidia() else IRODORI_MODEL_FULL)
+        # bf16 只在 CUDA / XPU 上可用；INT8 权重作者要求配 bf16
+        precision = "bf16" if device in ("cuda", "xpu") else "fp32"
+        ckpt = download_hf_checkpoint(model)
+        self.runtime = InferenceRuntime.from_key(RuntimeKey(
+            checkpoint=str(ckpt), model_device=str(device), codec_device=str(device),
+            model_precision=precision))
+        STATE["model"] = model
         set_device(str(device))
 
-    def _req(self, text, caption, refs, duration_scale, seed, want_speaker, want_caption):
-        """照 infer.py 的写法组装一个请求。refs 是参考音频路径列表。"""
-        from irodori_tts.inference_runtime import SamplingRequest, resolve_cfg_scales
-        cfg = self.runtime.model_cfg
+    def _req(self, text, voice, style, refs, duration_scale, seed, want_speaker, want_caption):
+        """组装一个 v5 请求。refs 是参考音频路径列表；有参考录音时不能再给声音描述。"""
+        from irodori_tts.inference_runtime import SamplingRequest
         refs = list(refs or [])
-        use_speaker = bool(cfg.use_speaker_condition_resolved and refs)
-        use_caption = bool(cfg.use_caption_condition and caption)
-        s_text, s_caption, s_speaker, _ = resolve_cfg_scales(
-            cfg_guidance_mode="independent", cfg_scale_text=3.0,
-            cfg_scale_caption=want_caption, cfg_scale_speaker=want_speaker,
-            cfg_scale=None, use_caption_condition=use_caption, use_speaker_condition=use_speaker)
-        # 官方不允许同时给 ref_wav 和 ref_wavs
         where = {"ref_wav": refs[0]} if len(refs) == 1 else ({"ref_wavs": refs} if refs else {})
+        # 界面上的「描述强度」（默认 3）同时管声音描述和风格描述；风格的默认是 5，跟着同样的幅度挪
         return SamplingRequest(
-            text=text, caption=caption or None, no_ref=not refs,
+            text=text, voice_caption=(voice or None) if not refs else None, style_caption=style or None,
             duration_scale=duration_scale, seed=seed,
-            cfg_scale_text=s_text, cfg_scale_caption=s_caption, cfg_scale_speaker=s_speaker,
-            cfg_guidance_mode="independent", cfg_scale=None, **where)
+            cfg_scale_speaker=want_speaker, cfg_scale_voice=want_caption,
+            cfg_scale_style=min(10.0, max(1.0, 5.0 + want_caption - 3.0)), **where)
 
     def _run(self, reqs, batch=IRODORI_BATCH):
         """同设置的句子可以合并成一次调用，省掉按句重复编码参考音色的开销。
@@ -666,19 +715,23 @@ class Irodori:
     def synth(self, req):
         import numpy as np
         import soundfile as sf
-        caption = (req.get("instruct") or "").strip()
+        voice = (req.get("instruct") or "").strip()      # 声音描述（预置音色就是它）
+        style = (req.get("style") or "").strip()         # 演法：情绪、导演备注
         speed = float(req.get("speed") or 1.0)
         dscale = 1.0 / speed
         seed = req.get("seed")
         want_speaker = float(req.get("cfg_speaker") or 5.0)   # 越大越贴近参考录音
         want_caption = float(req.get("cfg_caption") or 3.0)   # 越大越照着文字描述演
         given = list(req.get("ref_wavs") or ([req["ref_wav"]] if req.get("ref_wav") else []))
-        chunks = split_sentences(req["text"], IRODORI_CHARS)
+        if given and voice:
+            # v5 不能同时用参考录音和声音描述：克隆音色上写的描述只能当演法用
+            style, voice = (voice + " " + style).strip(), ""
+        chunks = split_tagged(irodori_text(req["text"]), IRODORI_CHARS)
         tmp_ref = os.path.join(OUT, "_irodori_ref.wav")
         made = []
 
-        def batch(refs, texts):
-            return self._run([self._req(t, caption, refs, dscale, seed, want_speaker, want_caption) for t in texts])
+        def batch(refs, texts, v):
+            return self._run([self._req(t, v, style, refs, dscale, seed, want_speaker, want_caption) for t in texts])
 
         def pcm(r):
             a = r.audio.detach().to("cpu").float()
@@ -686,15 +739,15 @@ class Irodori:
 
         if given:
             # 有参考录音：所有句子设置相同，可以一次批量跑完
-            made = [pcm(r) for r in batch(given, chunks)]
+            made = [pcm(r) for r in batch(given, chunks, "")]
         else:
-            # 只靠文字描述：先生成第一句，再把它当参考音色，保证整篇是同一个人
-            first = pcm(batch([], chunks[:1])[0])
+            # 只靠文字描述：同一段描述换个句子就可能换个人，所以先生成第一段，再拿它当参考音色
+            first = pcm(batch([], chunks[:1], voice)[0])
             made.append(first)
             if len(chunks) > 1:
                 os.makedirs(OUT, exist_ok=True)
                 sf.write(tmp_ref, first[0], first[1])
-                made += [pcm(r) for r in batch([tmp_ref], chunks[1:])]
+                made += [pcm(r) for r in batch([tmp_ref], chunks[1:], "")]
                 os.remove(tmp_ref)
 
         sr = made[0][1]

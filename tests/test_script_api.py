@@ -359,8 +359,8 @@ def test_perf_edit_makes_line_stale_and_reaches_the_engine(env, monkeypatch):
     c.post("/api/script/p/generate", headers=H, json={})
     wait_job(c, "p")
     anna, ken = calls[n:]
-    assert "とても嬉しそうに話す。" in anna.instruct and anna.speed == 1.2 and anna.cfg_caption == 4.5
-    assert ken.exaggeration == 1.2 and ken.instruct == ""
+    assert "とても嬉しそうに話す。" in anna.style and anna.speed == 1.2 and anna.cfg_caption == 4.5
+    assert ken.exaggeration == 1.2 and ken.instruct == "" and ken.style == ""
     lib = c.get("/api/script/p").json()
     assert lib["cast"]["Anna"]["perf"]["ja"] == "yes" and lib["cast"]["Ken"]["perf"]["ja"] == "intensity"
     # 清掉表演：指纹回到原样，上一版（没有表演时生成的）不算需重做，但现在的版本是带表演生成的

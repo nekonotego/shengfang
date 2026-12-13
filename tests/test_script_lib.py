@@ -355,3 +355,9 @@ def test_perf_columns_round_trip_and_survive_translations():
     # 原文表没有表演列：也不清
     sl.merge(lib, sl.parse_csv("id,speaker,text\nanna_001,アンナ,やった！\nanna_002,アンナ,うん。\n")[1], "csv")
     assert lib["lines"][0]["perf"]["emotion"] == "happy"
+
+
+def test_strip_tags_removes_irodori_v5_tags_and_old_emoji():
+    t = "<soft>[gentle, breathy]おやすみ🤭なさい。</soft>[pause] また明日ね♪ [0.5s]"
+    assert sl.strip_tags(t) == "おやすみなさい。 また明日ね♪ [0.5s]"
+    assert sl.strip_tags("配列の[0]番目") == "配列の[0]番目"          # 英字で始まらない括弧は残す

@@ -810,6 +810,7 @@ class TTSRequest(BaseModel):
     seed: int | None = None                            # 固定它，说话人就固定
     character: str = ""                                # 角色 id：用它就等于套用整套声线设置
     instruct: str = ""                            # Qwen3-TTS 的语气指示/声音描述，Irodori-TTS 的声音描述
+    style: str = ""                               # 演法（情绪、导演备注）：Irodori 当风格描述，别的引擎接在 instruct 后面
     exaggeration: float | None = Field(None, ge=0.0, le=2.0)   # 仅 Chatterbox：夸张度（表演强度）
 
 
@@ -1035,10 +1036,16 @@ def generate_one(req: TTSRequest) -> dict:
             while instruct.startswith(desc):
                 instruct = instruct[len(desc):].strip()
             voice, instruct = ("design" if engine == "qwen" else "custom"), (desc + " " + instruct).strip()
+        if engine == "irodori":
+            style = req.style.strip()
+        else:
+            # [soft giggle] 这类标签只有 Irodori 认，别的引擎会把它念出来
+            text = slib.strip_tags(text) or text
+            instruct, style = " ".join(x for x in (instruct, req.style.strip()) if x), ""
         # 没指定就现掷一个并记下来——这样任何一条生成结果事后都能被"固定"成角色
         seed = req.seed if req.seed is not None else random.randrange(1, 2 ** 31)
         payload = {"text": apply_dict(text) if lang == "ja" else text, "lang": lang, "voice": voice,
-                   "instruct": instruct, "speed": req.speed, "pitch": req.pitch, "seed": seed,
+                   "instruct": instruct, "style": style, "speed": req.speed, "pitch": req.pitch, "seed": seed,
                    "cfg_speaker": req.cfg_speaker, "cfg_caption": req.cfg_caption, **payload_ref}
         if req.exaggeration is not None:
             payload["emotion"] = req.exaggeration         # Chatterbox 的 worker 把它当 exaggeration
@@ -3025,11 +3032,10 @@ def _generate_line(file: str, line_id: str, lang: str, more: int) -> None:
         if _job["cancel"]:
             break
         perf = apply_perf(settings, slib.norm_perf(ln.get("perf")))
-        instruct = " ".join(x for x in (settings.get("instruct", ""), perf["instruct_extra"],
-                                        ln.get("direction", "")) if x).strip()
+        style = " ".join(x for x in (perf["instruct_extra"], ln.get("direction", "")) if x).strip()
         seed = slib.take_seed(settings.get("seed") or 1, k)
         item = _synth_with_pauses(dict(
-            lang=tag, voice=settings.get("voice", ""), instruct=instruct,
+            lang=tag, voice=settings.get("voice", ""), instruct=settings.get("instruct", ""), style=style,
             speed=perf["speed"], cfg_speaker=settings.get("cfg_speaker", 5.0),
             cfg_caption=perf["cfg_caption"], pitch=settings.get("pitch", 0.0),
             exaggeration=perf["exaggeration"], seed=seed, no_history=True), v["text"])
@@ -3056,8 +3062,8 @@ def _generate_line(file: str, line_id: str, lang: str, more: int) -> None:
 # 念成别的词、把情绪指示念出来，这些听感上一下就能发现，但几百句没人能一句句听。
 
 def check_text(text: str) -> str:
-    """字幕、对齐、校对用的台词：去掉 [0.5s] 这种停顿记号（那是给生成用的，不是要念的字）。"""
-    return re.sub(r"\s{2,}", " ", slib.PAUSE_RE.sub("", text or "")).strip()
+    """字幕、对齐、校对用的台词：去掉 [0.5s] 停顿记号和 [soft giggle] 这类演技标签（给生成用的，不是要念的字）。"""
+    return re.sub(r"\s{2,}", " ", slib.strip_tags(slib.PAUSE_RE.sub("", text or ""))).strip()
 
 
 def take_suspect(take: dict, text: str) -> bool:

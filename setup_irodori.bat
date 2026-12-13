@@ -1,6 +1,7 @@
 @echo off
 rem Installs the Irodori-TTS engine for Shengfang on Windows. Run once. A GPU is recommended.
-rem Needs Git. The model is downloaded from Hugging Face the first time you generate.
+rem Needs Git. The model is downloaded from Hugging Face the first time you generate:
+rem 1.4 GB on NVIDIA (the author's INT8 weights), 4.7 GB elsewhere.
 setlocal
 cd /d "%~dp0"
 set "PATH=%USERPROFILE%\.local\bin;%PATH%"
@@ -26,15 +27,23 @@ if not exist "irodori\infer.py" (
   if errorlevel 1 goto :fail
 )
 cd irodori
-rem Pin the exact version that tts_worker.py was written against.
+rem Pin the exact version that tts_worker.py was written against (Irodori-TTS v5).
+rem reset first: irodori_compat.py edits two tracked files and uv rewrites uv.lock,
+rem and a later upgrade must not trip over those local changes.
 git fetch --quiet origin
-git checkout --quiet 382205679ebc32295b7d1bfb329327d04c8f4eed
+git reset --quiet --hard
+git checkout --quiet 671c62b078acc6477662488d12da8e5814029e45
 if errorlevel 1 goto :fail
 
 call "%~dp0_gpusel.bat"
 call "%~dp0_pysel.bat"
 call "%~dp0_pyneed.bat" %SF_PY%
 if errorlevel 1 exit /b 1
+
+rem v5 asks for Python 3.12 because of one line; make it run on 3.10 so its PyTorch can be
+rem shared with the other engines instead of stored a second time (see irodori_compat.py).
+uv run --no-project --python %SF_PY% python "%~dp0irodori_compat.py" .
+if errorlevel 1 goto :fail
 
 rem Irodori's own lock file has CPU, CUDA 12.8 and Intel XPU builds. Its ROCm build is
 rem Linux-only, so for AMD sync the CPU one and then swap in AMD's Windows torch.
