@@ -1215,7 +1215,7 @@ def music(req: MusicRequest):
 # 不然它会一直等一个永远不会来的回车。
 
 SETUP_NOTES = {
-    "cosyvoice": "CosyVoice 3，中文主力（阿里通义，Apache 2.0）。官方公布的中文字错率 0.81%，带 18 种方言，"
+    "cosyvoice": "CosyVoice 3，中文主力（阿里通义，Apache 2.0）。用官方的 RL 版权重：官方公布的中文字错率 0.81%（基础版 1.21%），带 18 种方言，"
                  "语气指示里可以写「用四川话」「语速稍快」这类要求。\n"
                  "它和其他引擎的区别：没有内置音色，声音完全由一段参考音频决定。"
                  "本程序已经接好仓库自带的一段中文女声，所以装完就能直接生成；"
@@ -1225,7 +1225,8 @@ SETUP_NOTES = {
                   "5–10 秒录音就能克隆。输出带听不见的 PerTh 水印，用来标明这是 AI 生成的。",
     "qwen": "Qwen3-TTS（阿里，Apache 2.0）。负责韩语、法语、西班牙语、意大利语，"
             "中日英也能兜底。有预设音色，也能用文字描述声音。预设、描述、克隆各是一个模型，第一次用到时才下载。",
-    "irodori": "Irodori-TTS，日语主力（Aratako，MIT），能做笑声叹气这类表情。"
+    "irodori": "Irodori-TTS v5，日语主力（Aratako，MIT），能做笑声叹气这类表情；"
+               "在文本里写 [soft giggle]、[pause] 这类英文标签控制演法。N 卡用作者发布的 INT8 权重（1.4 GB）。"
                "MIT 之外作者另有伦理限制：不许未经本人同意冒充别人的声音。",
     "align": "对齐与校对（阿里 Qwen3-ForcedAligner 和 Qwen3-ASR，Apache 2.0）。不是语音引擎："
              "台词库导出时给每个字算出起止时间，做字幕文件、逐字时间表和 2D 口型；"
@@ -1270,11 +1271,11 @@ def install_start(name: str) -> None:
     _installs[name] = {"proc": proc, "path": path, "log": log, "started": time.time()}
 
 
-# 在 RTX 5060 Laptop（8 GB）上实测（2026-12，v0.3.1）：硬盘 = 环境 + 模型；显存 = 生成一句时的峰值。
+# 在 RTX 5060 Laptop（8 GB）上实测（2026-12，v0.3.1；Irodori 是 v0.3.2 的 v5 INT8）：硬盘 = 环境 + 模型；显存 = 生成一句时的峰值。
 # 显存是加载后相对空闲时的增量，别的程序占的不算。没实测过的引擎不写，别凭估计填。
 ENGINE_FACTS = {
     "qwen": {"disk_gb": 9.1, "disk_all_gb": 17.5, "vram_gb": 4.7},
-    "irodori": {"disk_gb": 8.4, "vram_gb": 4.7},
+    "irodori": {"disk_gb": 6.8, "vram_gb": 3.6},
     "chatterbox": {"disk_gb": 8.0, "vram_gb": 3.4},
     "cosyvoice": {"disk_gb": 11.0, "vram_gb": 3.5},
     "align": {"disk_gb": 8.8, "vram_gb": 3.6},
