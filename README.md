@@ -84,7 +84,7 @@ whose licences allow commercial use; the timeline already has tracks waiting for
     the text as `[0.5s]`. Each engine gets the cue in the form it understands.
   - **Subtitles and timing.** Exports can carry a `.srt`, `.vtt` and `.json` per line, with
     per-character timing and 2D mouth shapes (A I U E O and closed), for subtitle systems and
-    lip flaps. Needs the optional *Align & check* component (about 2.5 GB); without it you get
+    lip flaps. Needs the optional *Align & check* component (about 3.5 GB of models); without it you get
     one subtitle per line.
   - **Listening check.** With the same component installed, every new take is transcribed and
     compared with the script by pronunciation. Takes that drop words, repeat themselves or read
@@ -130,7 +130,7 @@ folder); pass `--allow-missing` to accept that.
 |---|---|
 | OS | Windows 10 / 11 only (AMD needs Windows 11). macOS and Linux are not supported: the setup and launch scripts are Windows-specific. `start.command` is an old macOS launcher kept for reference; it has never been tested with the current engines. |
 | GPU | NVIDIA with CUDA 12.8 support (AMD and Intel: see [GPU support](#gpu-support)). 8 GB VRAM is enough: only one engine stays
-        resident at a time, and the heaviest (CosyVoice 3) peaks around 3.5 GB.
+        resident at a time, and the heaviest (Irodori-TTS and Qwen3-TTS) peak around 4.7 GB while generating.
         Developed on an RTX 5060 Laptop (sm_120, 7.9 GB). |
 | Disk | 22.8 GB measured with all four engines installed, models included. Qwen3-TTS voice cloning downloads one more model (the Base model, about 4.5 GB) the first time it is used |
 | Python | Not needed for the release: `Shengfang.exe` fetches its own on first launch. On a PC with Smart App Control enforcing, install the signed Python 3.10 and 3.12 from python.org and use `start.bat` instead (see the install notes below). From source: 3.10+; the setup scripts build their own isolated environments |
@@ -354,6 +354,18 @@ Measured on an RTX 5060 Laptop (8 GB), November–December 2026:
 | English (Chatterbox) | about 2 min | about 5× the length of the audio |
 | Korean / French / Spanish / Italian (Qwen3-TTS) | about 30 s | about 1.3× real-time |
 
+Memory and disk, measured on the same machine in December 2026 (v0.3.1). VRAM is the peak while
+generating one line, on top of what other programs use; disk is the engine's environment plus its
+models if you install only that engine (engines installed together share some files). The Engines
+page shows the same numbers.
+
+| | VRAM | disk |
+|---|---|---|
+| Irodori-TTS | about 4.7 GB | about 8.4 GB |
+| Chatterbox | about 3.4 GB | about 8.0 GB |
+| Qwen3-TTS | about 4.7 GB | about 9.1 GB (17.5 GB once preset, description and cloning have all been used) |
+| Align & check | about 3.6 GB | about 8.8 GB |
+
 Qwen3-TTS runs through [faster-qwen3-tts](https://github.com/andimarafioti/faster-qwen3-tts),
 which replays each decoding step as a captured CUDA graph. Same weights, same output quality;
 on this machine it went from 0.11× to 1.3× real-time — a five-second French line dropped from
@@ -448,7 +460,7 @@ non-commercial models were left out, are in [THIRD_PARTY.md](THIRD_PARTY.md).
 导出的文件名就是 ID；剧本改了重新导入，只有改过的句子需要重做；每句可以多出几版挑一版。
 同一个角色可以说**几种语言还是同一个人**（先念一段约 10 秒的身份音频，其他语言都克隆它）；
 每句可以设**情绪、强度、语速**，台词里写 `[0.5s]` 就停半秒；导出时可以带**字幕和时间表**
-（每句的 .srt、.vtt 和带逐字时间、2D 口型的 .json）；装了「对齐与校对」组件（约 2.5 GB），
+（每句的 .srt、.vtt 和带逐字时间、2D 口型的 .json）；装了「对齐与校对」组件（模型约 3.5 GB），
 生成完还会自动**听写校对**，把漏字、念两遍、把语气说明念出来的版本标成「可能念错」。
 键盘就能操作：↑↓ 换句、空格试听、1–9 选定、Enter 改台词。命令行 `sfbuild.py` 一条命令导出。
 另外有**试音**（挑声音试一句，语速/音高可调，日语带读音预览和自定义词典）、
@@ -459,7 +471,7 @@ non-commercial models were left out, are in [THIRD_PARTY.md](THIRD_PARTY.md).
 再按命名规则打包。
 
 **硬件**：**只支持 Windows**（Windows 10/11；AMD 需要 Windows 11），不支持 macOS 和 Linux——安装和启动脚本只为 Windows 写。显卡以支持 CUDA 12.8 的 NVIDIA 为准，AMD 和 Intel 为实验性支持（见上方「显卡支持」）。8 GB 显存够用——同一时间只加载一个
-引擎，最重的 CosyVoice 3 峰值约 3.5 GB。四个引擎全装约 23 GB（含模型）。
+引擎，最重的 Irodori-TTS 和 Qwen3-TTS 生成时峰值约 4.7 GB。四个引擎全装约 23 GB（含模型）。
 开发机是 RTX 5060 Laptop（sm_120，7.9 GB）。
 
 **安装**：下载发布的文件夹，解压到任意位置，双击 `Shengfang.exe`。**连 Python 都不用装**——
