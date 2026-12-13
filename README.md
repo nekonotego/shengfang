@@ -352,6 +352,7 @@ Measured on an RTX 5060 Laptop (8 GB), November–December 2026:
 |---|---|---|
 | Japanese (Irodori v4.1-Small) | about 1 min | real-time or faster |
 | English (Chatterbox) | about 2 min | about 5× the length of the audio |
+| Chinese (CosyVoice 3) | about 3.5 min | first line about 7× the audio length (warm-up included; later lines not measured yet) |
 | Korean / French / Spanish / Italian (Qwen3-TTS) | about 30 s | about 1.3× real-time |
 
 Memory and disk, measured on the same machine in December 2026 (v0.3.1). VRAM is the peak while
@@ -363,6 +364,7 @@ page shows the same numbers.
 |---|---|---|
 | Irodori-TTS | about 4.7 GB | about 8.4 GB |
 | Chatterbox | about 3.4 GB | about 8.0 GB |
+| CosyVoice 3 | about 3.5 GB | about 11 GB |
 | Qwen3-TTS | about 4.7 GB | about 9.1 GB (17.5 GB once preset, description and cloning have all been used) |
 | Align & check | about 3.6 GB | about 8.8 GB |
 

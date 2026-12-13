@@ -1269,6 +1269,7 @@ ENGINE_FACTS = {
     "qwen": {"disk_gb": 9.1, "disk_all_gb": 17.5, "vram_gb": 4.7},
     "irodori": {"disk_gb": 8.4, "vram_gb": 4.7},
     "chatterbox": {"disk_gb": 8.0, "vram_gb": 3.4},
+    "cosyvoice": {"disk_gb": 11.0, "vram_gb": 3.5},
     "align": {"disk_gb": 8.8, "vram_gb": 3.6},
 }
 ENGINE_FACTS_GPU = "RTX 5060 Laptop 8 GB"
