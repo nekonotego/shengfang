@@ -7,11 +7,15 @@ Shengfang itself is only a shell — UI, orchestration, presets, plumbing. The a
 the third-party models below. **This project only ships models whose licences permit commercial
 use**; non-commercial weights are excluded even when they score better.
 
+The MIT licence in `LICENSE` covers Shengfang's own code only; the models it downloads and runs
+are third-party works under the licences below.
+`LICENSE` 里的 MIT 许可只覆盖声坊自己的代码；它下载、运行的模型是第三方作品，许可见下表。
+
 | 引擎 Engine | 用途 Use | 权重许可 Weights | 代码 Code |
 |---|---|---|---|
-| [Irodori-TTS v4.1-Small](https://huggingface.co/Aratako/Irodori-TTS-v4.1-Small) | **日语主力**：表情、叹气、笑声 | MIT（另有伦理限制，见下） | MIT |
+| [Irodori-TTS v5-Small](https://huggingface.co/Aratako/Irodori-TTS-v5-Small)（N 卡用 [INT8 版](https://huggingface.co/Aratako/Irodori-TTS-v5-Small-Quantized)） | **日语主力**：表情、叹气、笑声，文本里写标签控制演法 | MIT（另有伦理限制，见下） | MIT |
 | [Chatterbox](https://huggingface.co/ResembleAI/chatterbox) (Resemble AI) | **英语主力**：官方盲测胜过 ElevenLabs | MIT | MIT |
-| [Fun-CosyVoice3-0.5B](https://github.com/FunAudioLLM/CosyVoice) (阿里通义) | **中文主力**：官方公布字错率 0.81%，18 种方言 | Apache-2.0 | Apache-2.0 |
+| [Fun-CosyVoice3-0.5B](https://github.com/FunAudioLLM/CosyVoice) (阿里通义，RL 版权重) | **中文主力**：官方公布字错率 0.81%，18 种方言 | Apache-2.0 | Apache-2.0 |
 | [Qwen3-TTS](https://github.com/QwenLM/Qwen3-TTS) | 多语言通用：韩/法/西/意等 | Apache-2.0 | Apache-2.0 |
 | [faster-qwen3-tts](https://github.com/andimarafioti/faster-qwen3-tts) | 给 Qwen3-TTS 提速（CUDA Graphs，约 11 倍） | — | MIT |
 | [Kokoro v1.0 (ONNX)](https://huggingface.co/hexgrad/Kokoro-82M) | 快速预览（82M，CPU 也能跑） | Apache-2.0 | Apache-2.0 |
@@ -41,7 +45,14 @@ use**; non-commercial weights are excluded even when they score better.
 同理，**Fish Speech 虽然更强，但权重是 CC-BY-NC-SA**（下载页要求勾选「仅用于非商业用途」），
 所以没有收录。
 
-## Chatterbox 的水印
+## 水印 / Watermarks
+
+**Irodori-TTS** 用 Sony 的 [SilentCipher](https://github.com/sony/silentcipher) 给输出加听不见的水印
+（代码 MIT；它在 Hugging Face 上的模型页没有写许可）。**Chatterbox** 用 Resemble AI 的 PerTh，见下。
+Irodori-TTS marks its output with Sony's SilentCipher (code MIT; its Hugging Face model page states no licence);
+Chatterbox uses Resemble AI's PerTh, below.
+
+### Chatterbox 的 PerTh 水印
 
 Chatterbox 的每条输出都带 Resemble AI 的 **PerTh 水印**：用心理声学把数据嵌进人耳听不见的
 频段，能扛住 MP3 压缩和剪辑。它**不限制商业使用**，听不出来，作用是让人事后能验证
