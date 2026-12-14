@@ -182,8 +182,10 @@ running a setup script. To run the engines on the CPU even with a GPU present, s
 
 ## Install
 
-**From a release:** download the folder, unzip it anywhere you like, and double-click
-`Shengfang.exe`. Nothing else is required — not even Python. On first launch a small window
+**From a release:** on the [Releases page](https://github.com/nekonotego/shengfang/releases),
+download the folder (or the installer, below) attached to a release, unzip it anywhere you like,
+and double-click `Shengfang.exe`. Releases without an attached build are source snapshots: use
+the "From source" steps for those. Nothing else is required — not even Python. On first launch a small window
 walks through preparing the environment: it installs `uv` if the machine does not have it,
 fetches its own Python, and installs the dependencies, then the app opens. That first run
 needs a network connection and takes a few minutes; every launch after that is immediate and
