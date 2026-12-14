@@ -95,6 +95,15 @@ whose licences allow commercial use; the timeline already has tracks waiting for
   rate, bit depth, mono) and align every clip to one loudness target measured per
   ITU-R BS.1770-4, the same standard those engines use, so nothing needs re-levelling after
   import. Files are named from a pattern you control.
+- **Straight into Unreal or Ren'Py** (line library export). The UE5 export includes
+  `unreal_import.py`: run it in the editor (Tools > Execute Python Script) and it imports the
+  audio, creates a DialogueVoice per speaker and a DialogueWave per line, and puts the other
+  languages in `L10N` folders as localized assets; run it again after re-exporting to update.
+  The Ren'Py export is Ogg Vorbis laid out for the `game` folder (`voice/<id>.ogg`, other
+  languages in `tl/<language>/voice/`) with a `.rpy` that turns on automatic voice, and
+  `renpy_add_ids.py` adds the matching `id` to each line of your script (preview first, then
+  `--write`; every changed file keeps a `.bak`). The Unreal script has been tested against a stand-in for
+  the editor API, not yet inside Unreal itself.
 - **Timeline** — import a video, drop clips onto the track, drag them
   into position and preview against the picture. Clips draw their own waveform, so you can
   see where the sound actually is instead of guessing. Generate new speech from a panel
@@ -433,7 +442,7 @@ non-commercial models were left out, are in [THIRD_PARTY.md](THIRD_PARTY.md).
 - **剧本和声音不外传。**没发布的台词、世界观设定、你自己的录音都留在本机；模型下载一次之后，断网也能用。
 - **像真人说话。**每种语言用最擅长它的引擎：日语 Irodori-TTS（能做笑声叹气）、英语 Chatterbox、中文 CosyVoice 3、韩法西意 Qwen3-TTS。
 - **同一个角色永远是同一个声音。**把喜欢的声线存成角色，之后每一句都是同一个人，不会每次换一个。
-- **一路做到游戏引擎里。**整份剧本批量出音（一行一个文件），对着过场视频对位，再按 UE5 / Unity / Wwise / FMOD 要求的采样率、位深、声道和响度导出。
+- **一路做到游戏引擎里。**整份剧本批量出音（一行一个文件），对着过场视频对位，再按 UE5 / Unity / Wwise / FMOD 要求的采样率、位深、声道和响度导出。UE5 的导出附带 `unreal_import.py`，在编辑器里运行一次就建好 SoundWave、DialogueVoice、DialogueWave 和其他语言的本地化资源（还没在真的 Unreal 里跑过）；Ren'Py 的导出按 `game` 文件夹的结构放好 ogg 语音，附带打开自动配音的 `.rpy` 和给剧本加 `id` 的 `renpy_add_ids.py`。
 - **能放心商用。**只收许可允许商用的模型，做出来的声音可以放进要卖的游戏里。
 - **最麻烦的安装已经替你做好。**每个引擎住在自己的环境里，版本都在新的 NVIDIA 显卡和 Windows 11 上验证过；在「引擎」页点一下就能装。
 
@@ -540,7 +549,7 @@ non-commercial models were left out, are in [THIRD_PARTY.md](THIRD_PARTY.md).
 - **台本も声も外に出ない。**未発表のセリフ、世界観の設定、自分の録音は手元に残ります。モデルを一度ダウンロードすれば、オフラインでも使えます。
 - **人が喋っているように聞こえる。**言語ごとに一番得意なエンジンを使います。日本語は Irodori-TTS（笑い声やため息も出せます）、英語は Chatterbox、中国語は CosyVoice 3、韓・仏・西・伊は Qwen3-TTS です。
 - **同じキャラクターはずっと同じ声。**気に入った声をキャラクターとして保存すれば、以後のセリフはすべて同じ話者になります。
-- **ゲームエンジンまでつながる。**台本を一括で 1 行 1 ファイルに生成し、ムービーに合わせて配置し、UE5 / Unity / Wwise / FMOD が求めるサンプリング周波数・ビット深度・チャンネル・ラウドネスで書き出せます。
+- **ゲームエンジンまでつながる。**台本を一括で 1 行 1 ファイルに生成し、ムービーに合わせて配置し、UE5 / Unity / Wwise / FMOD が求めるサンプリング周波数・ビット深度・チャンネル・ラウドネスで書き出せます。UE5 向けには `unreal_import.py` が付き、エディタで一度実行すれば SoundWave・DialogueVoice・DialogueWave と他言語のローカライズ素材ができます（実際の Unreal ではまだ未検証）。Ren'Py 向けは `game` フォルダの構成で ogg ボイスを置き、自動ボイスを有効にする `.rpy` と、台本に `id` を付ける `renpy_add_ids.py` が付きます。
 - **安心して商用利用できる。**商用利用が認められたモデルだけを使っているので、生成した音声を販売するゲームに入れられます。
 - **一番面倒なインストールは済ませてあります。**各エンジンは専用の環境に入っており、新しい NVIDIA のカードと Windows 11 で動作を確かめたバージョンです。「エンジン」タブでクリックするだけで入ります。
 

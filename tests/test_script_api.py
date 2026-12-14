@@ -21,7 +21,8 @@ H = {"X-Shengfang": "1"}
 
 @pytest.fixture()
 def env(tmp_path, monkeypatch):
-    for f in ("app.py", "script_lib.py", "audio_post.py", "subs.py", "index.html", "i18n.js"):
+    for f in ("app.py", "script_lib.py", "audio_post.py", "subs.py", "index.html", "i18n.js",
+              "unreal_import.py", "renpy_add_ids.py"):
         shutil.copy(os.path.join(HERE, f), tmp_path / f)
     (tmp_path / "outputs").mkdir()
     monkeypatch.syspath_prepend(str(tmp_path))
