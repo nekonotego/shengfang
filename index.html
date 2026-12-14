@@ -330,6 +330,7 @@ dialog.drawer::backdrop{background:rgba(0,0,0,.45)}
 .st-head{position:absolute;top:0;bottom:0;width:2px;background:var(--c-acc);pointer-events:none}
 .stage-inspect{padding:12px;border:var(--hairline);border-radius:var(--radius);display:flex;gap:16px;align-items:center;flex-wrap:wrap;font-size:var(--fs-sm)}
 .stage-proj{align-items:center;gap:8px}
+.dir-lbl { margin-inline-end: .3em; }   /* 英文界面「Delivery:」后面的空格会被翻译去掉 */
 </style>
 </head>
 <body>
@@ -2220,7 +2221,7 @@ function slRow(ln, i) {
     : el("div", {}, el("span", { className: "muted", textContent: "（还没有译文）" })));
   if (v.suspect) txt.append(el("div", { className: "sub warn", textContent: "可能念错了" }));
   else if (v.status === "stale") txt.append(el("div", { className: "sub", textContent: "台词或声音改过，需要重做" }));
-  if (ln.direction) txt.append(el("div", { className: "sub" }, el("span", { textContent: "语气：" }), el("span", { textContent: ln.direction })));
+  if (ln.direction) txt.append(el("div", { className: "sub" }, el("span", { textContent: "语气：", className: "dir-lbl" }), el("span", { textContent: ln.direction })));
   const takes = el("div", { className: "takes" }, ...(v.takes || []).map((t, k) => el("span", {
     className: "take" + (v.pick === k ? " on" : "") + ((v.suspect_takes || [])[k] ? " sus" : ""), textContent: String(k + 1) })));
   return slTr(ln, v.status === "removed" ? "removed" : "", [
