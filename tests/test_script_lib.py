@@ -361,3 +361,14 @@ def test_strip_tags_removes_irodori_v5_tags_and_old_emoji():
     t = "<soft>[gentle, breathy]おやすみ🤭なさい。</soft>[pause] また明日ね♪ [0.5s]"
     assert sl.strip_tags(t) == "おやすみなさい。 また明日ね♪ [0.5s]"
     assert sl.strip_tags("配列の[0]番目") == "配列の[0]番目"          # 英字で始まらない括弧は残す
+
+
+def test_check_ref_drops_laughs_only_for_the_listening_check():
+    import importlib
+    app = importlib.import_module("app")
+    assert app.check_ref("ふふ[soft giggle]、本当に？") == "本当に？"
+    assert app.check_ref("Heh, really?") == "really?"
+    assert app.check_ref("呵呵，真的吗？") == "真的吗？"
+    assert app.check_ref("おい、待てって！") == "おい、待てって！"
+    assert app.check_ref("ふふ。") == "ふふ。"            # 整句都是笑声：照原样比
+    assert app.check_text("ふふ[soft giggle]、本当に？") == "ふふ、本当に？"   # 字幕照旧保留

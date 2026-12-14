@@ -746,6 +746,9 @@ function el(tag, props, ...kids) {
   for (const k of kids) n.append(k);
   return n;
 }
+/* 时间轴工程的默认名：跟着界面语言（输入框的值不在翻译范围里） */
+const UNTITLED = ["未命名", "Untitled", "名称未設定"];
+function untitled() { return window.SF_I18N ? (SF_I18N.t("未命名") || "未命名") : "未命名"; }
 /* 每个请求都带 X-Shengfang：后端对会改东西的请求只认带它的。
    别的网站带不了这个头（带了就要预检，而后端不回 CORS 头），这样它们就没法借你的浏览器操作声坊。 */
 const SF_HEADERS = { "X-Shengfang": "1" };
@@ -1382,7 +1385,7 @@ $("stStop").onclick = () => stageSeek(0);
 $("stExport").onclick = stageExport;
 $("stZoom").oninput = (e) => { stage.px = +e.target.value; stageRender(); };
 $("stSave").onclick = stageSave;
-$("stNew").onclick = () => { stage.clips = []; stage.sel = null; $("stName").value = "未命名"; $("stSaved").textContent = ""; if (stage.video) stageClearVideo(); stageRender(); };
+$("stNew").onclick = () => { stage.clips = []; stage.sel = null; $("stName").value = untitled(); $("stSaved").textContent = ""; if (stage.video) stageClearVideo(); stageRender(); };
 $("stVideoRemove").onclick = () => { stageClearVideo(); stageTouch(); };
 $("stVideoSwap").onclick = () => $("stFile").click();
 /* 用视频自带的控件播放、暂停、播完时，配音跟着走 */
@@ -1410,7 +1413,7 @@ drop.addEventListener("drop", (e) => {
 function railHint() {
   const n = stage.clips.length;
   $("railHint").textContent = state.tab === "stage"
-    ? (n ? ($("stName").value.trim() || "未命名") + " · " + n + " 段" : "时间轴还空着")
+    ? (n ? ($("stName").value.trim() || untitled()) + " · " + n + " 段" : "时间轴还空着")
     : "";
 }
 
@@ -1508,7 +1511,7 @@ function drawWave(c, el) {
 
 /* ---------- 工程存档 ---------- */
 function stageData() {
-  return { name: $("stName").value.trim() || "未命名",
+  return { name: $("stName").value.trim() || untitled(),
            clips: stage.clips.map((c) => ({ file: c.file, name: c.name, dur: c.dur,
                                             track: c.track, start: c.start, gain: c.gain })),
            video: stage.video && stage.video.name ? stage.video.name : null,
@@ -3044,8 +3047,12 @@ if (window.SF_I18N) {
   sel.replaceChildren(...SF_I18N.langs.map(([code, name]) =>
     el("option", { value: code, textContent: name })));
   sel.value = SF_I18N.current();
-  sel.onchange = () => SF_I18N.apply(sel.value);
+  sel.onchange = () => {
+    SF_I18N.apply(sel.value);
+    if (UNTITLED.includes($("stName").value)) $("stName").value = untitled();   // 还没起名的工程跟着换语言
+  };
   SF_I18N.start();
+  if (UNTITLED.includes($("stName").value)) $("stName").value = untitled();
   sel.value = SF_I18N.current();      // start() 会读回上次选的语言
 }
 
@@ -3065,7 +3072,7 @@ if (window.SF_I18N) {
     const auto = await api("/api/project/_autosave");
     if ((auto.clips || []).length) {
       stageLoadData(auto);
-      $("stName").value = auto.name && auto.name !== "_autosave" ? auto.name : "未命名";
+      $("stName").value = auto.name && auto.name !== "_autosave" && !UNTITLED.includes(auto.name) ? auto.name : untitled();
       railHint();
     }
   } catch (e) {}

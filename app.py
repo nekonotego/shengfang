@@ -3104,6 +3104,16 @@ def check_text(text: str) -> str:
     return re.sub(r"\s{2,}", " ", slib.strip_tags(slib.PAUSE_RE.sub("", text or ""))).strip()
 
 
+# 笑声拟声词：引擎会把「ふふ」「heh」演成真的笑声，听写写不出这些字，不该因此算「可能念错」
+LAUGH_RE = re.compile(r"(?i)(?<![\w])(?:う?ふふ+っ?|あ?はは+っ?|え?へへ+っ?|くすくす|ha(?:ha)+|he(?:he)+|heh|呵呵+|哈哈+|嘿嘿+|嘻嘻+)(?![\w-])[、，,。.!！?？…]*\s*")
+
+
+def check_ref(text: str) -> str:
+    """听写比对用的原文：在 check_text 的基础上再去掉笑声拟声词。去完是空的就用原样。"""
+    t = check_text(text)
+    return LAUGH_RE.sub("", t).strip() or t
+
+
 def take_suspect(take: dict, text: str) -> bool:
     c = take.get("check") or {}
     return c.get("text") == check_text(text) and (c.get("score") or 0) >= subs.MISREAD
@@ -3124,7 +3134,7 @@ def _check_takes(file: str, items: list) -> None:
         if not text:
             continue
         try:
-            r = http_json(worker_url("align") + "/transcribe", {"file": fname, "lang": lang, "text": text},
+            r = http_json(worker_url("align") + "/transcribe", {"file": fname, "lang": lang, "text": check_ref(text)},
                           timeout=900)
         except Exception as e:
             _job["failed"].append({"id": line_id, "lang": lang, "原因": f"听写失败：{e}"})
@@ -3132,7 +3142,7 @@ def _check_takes(file: str, items: list) -> None:
         heard = (r.get("text") or "").strip()
         # 读音比对要 pyopenjtalk / pypinyin，它们装在组件自己的环境里，所以分数由组件算；
         # 声坊主程序没装，自己算只能逐字比（同音字、假名和汉字会被当成念错）
-        score = r["score"] if isinstance(r.get("score"), (int, float)) else subs.check_score(text, heard, lang)
+        score = r["score"] if isinstance(r.get("score"), (int, float)) else subs.check_score(check_ref(text), heard, lang)
         _job["checked"] += 1
         _job["suspect"] += score >= subs.MISREAD
         with _script_lock:
