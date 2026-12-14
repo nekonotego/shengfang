@@ -48,8 +48,8 @@ are third-party works under the licences below.
 ## 水印 / Watermarks
 
 **Irodori-TTS** 用 Sony 的 [SilentCipher](https://github.com/sony/silentcipher) 给输出加听不见的水印
-（代码 MIT；它在 Hugging Face 上的模型页没有写许可）。**Chatterbox** 用 Resemble AI 的 PerTh，见下。
-Irodori-TTS marks its output with Sony's SilentCipher (code MIT; its Hugging Face model page states no licence);
+（MIT。模型卡只写了代码按 MIT 发布，没单独写权重；放权重的 Hugging Face 仓库里带着同一份 MIT LICENSE 文件。Irodori v4.1 起就在用它）。**Chatterbox** 用 Resemble AI 的 PerTh，见下。
+Irodori-TTS marks its output with Sony's SilentCipher (MIT: the model card states it for the code, and the Hugging Face repository that holds the weights ships the same MIT LICENSE file; Irodori has used it since v4.1);
 Chatterbox uses Resemble AI's PerTh, below.
 
 ### Chatterbox 的 PerTh 水印
