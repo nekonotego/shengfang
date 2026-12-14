@@ -1904,6 +1904,11 @@ EXPORT_PRESETS = {
     "fmod": {"rate": 48000, "bits": 24, "mono": False, "lufs": -16.0, "peak": -1.0, "trim": True, "fade_in": 0, "fade_out": 10,
              "label": "FMOD",
              "note": "48 kHz / 24-bit，声道保持原样。"},
+    # Ren'Py：Ogg Vorbis，按它的语音目录放（game/voice/、game/tl/<语言>/voice/），附带打开自动配音的 .rpy
+    "renpy": {"rate": 48000, "bits": 0, "mono": True, "lufs": -16.0, "peak": -1.0, "trim": True, "fade_in": 0, "fade_out": 10,
+              "label": "Ren'Py", "format": "ogg",
+              "note": "Ogg Vorbis / 48 kHz / 单声道，直接放进 game 文件夹：第一种语言在 voice/，其他语言在 tl/<语言>/voice/。"
+                      "附带的 shengfang_voice.rpy 打开自动配音，renpy_add_ids.py 给剧本里的台词加上对应的 id。"},
     # 原样：真的什么都不动（首尾静音、淡出也不做）
     "raw": {"rate": 0, "bits": 0, "mono": False, "lufs": None, "peak": -1.0, "trim": False, "fade_in": 0, "fade_out": 0,
             "label": "原样",
@@ -1915,7 +1920,12 @@ SUBTYPE = {16: "PCM_16", 24: "PCM_24", 32: "FLOAT"}
 # zip 里的说明文件：按界面语言写（文件名也是）。拿到 zip 的人不一定看得懂中文。
 NOTE_FILE = {"zh": "导出说明.txt", "en": "export-notes.txt", "ja": "書き出し説明.txt"}
 NOTE = {
-    "en": {"声坊台词库导出：": "Shengfang line library export: ", "声坊导出：": "Shengfang export: ",
+    "en": {
+           "导入 UE5：在编辑器里用「工具 > 执行 Python 脚本」运行 unreal_import.py。它会导入音频，为每个角色建 DialogueVoice、每句建 DialogueWave，其他语言放进 L10N 文件夹作为本地化资源。重新导出后再运行一次就会更新。": "Importing into UE5: in the editor, run unreal_import.py with Tools > Execute Python Script. It imports the audio, creates a DialogueVoice per speaker and a DialogueWave per line, and puts the other languages in L10N folders as localized assets. Run it again after re-exporting to update.",
+           "放进 Ren'Py：把 game 文件夹的内容合并进你游戏的 game 文件夹。shengfang_voice.rpy 打开自动配音：Ren'Py 播放一句台词时会找以它的 id 命名的语音。": "Into Ren'Py: merge the game folder into your game's game folder. shengfang_voice.rpy turns on automatic voice: when Ren'Py shows a line it plays the voice file named after the line's id.",
+           "剧本里的台词要带上 id（例如  e \"おはよう。\" id hero_001）。用 renpy_add_ids.py 自动加：python renpy_add_ids.py <你的 game 文件夹>，确认后加 --write。": "Lines in your script need an id (for example  e \"Good morning.\" id hero_001). renpy_add_ids.py adds them: python renpy_add_ids.py <your game folder>, then again with --write once the preview looks right.",
+           "其他语言的文件夹名（{names}）要和你的 translate 语言名一致，不一致就改文件夹名。": "The folder names for the other languages ({names}) must match your translate language names; rename the folders if they differ.",
+"声坊台词库导出：": "Shengfang line library export: ", "声坊导出：": "Shengfang export: ",
            "共 {n} 个音频。文件名就是台词 ID。": "{n} audio files. File names are the line IDs.",
            "没有导出的句子：": "Lines not exported:",
            "这些句子导出了，但听写校对标了「可能念错」，建议再听一下：": "Exported, but the listening check flagged these as possibly misread; give them another listen:",
@@ -1935,7 +1945,12 @@ NOTE = {
            "待生成": "not generated", "需重做": "needs redo", "未选定": "no take picked", "已选定": "picked",
            "已从剧本删除": "removed from script", "没有译文": "no translation", "找不到，跳过": "not found, skipped",
            "没导出": "not exported"},
-    "ja": {"声坊台词库导出：": "声坊 セリフ帳の書き出し：", "声坊导出：": "声坊 書き出し：",
+    "ja": {
+           "导入 UE5：在编辑器里用「工具 > 执行 Python 脚本」运行 unreal_import.py。它会导入音频，为每个角色建 DialogueVoice、每句建 DialogueWave，其他语言放进 L10N 文件夹作为本地化资源。重新导出后再运行一次就会更新。": "UE5 への取り込み：エディタの「ツール > Python スクリプトを実行」で unreal_import.py を実行します。音声を取り込み、キャラごとに DialogueVoice、台詞ごとに DialogueWave を作り、他の言語は L10N フォルダにローカライズ素材として置きます。書き出し直したらもう一度実行すれば更新されます。",
+           "放进 Ren'Py：把 game 文件夹的内容合并进你游戏的 game 文件夹。shengfang_voice.rpy 打开自动配音：Ren'Py 播放一句台词时会找以它的 id 命名的语音。": "Ren'Py への組み込み：game フォルダの中身をゲームの game フォルダにまとめます。shengfang_voice.rpy で自動ボイスが有効になり、台詞を表示するときにその id の名前のボイスを再生します。",
+           "剧本里的台词要带上 id（例如  e \"おはよう。\" id hero_001）。用 renpy_add_ids.py 自动加：python renpy_add_ids.py <你的 game 文件夹>，确认后加 --write。": "台本の台詞には id が必要です（例：  e \"おはよう。\" id hero_001）。renpy_add_ids.py で自動で付けられます：python renpy_add_ids.py <game フォルダ>、確認してから --write を付けて実行。",
+           "其他语言的文件夹名（{names}）要和你的 translate 语言名一致，不一致就改文件夹名。": "他の言語のフォルダ名（{names}）は translate の言語名と同じにしてください。違う場合はフォルダ名を変えてください。",
+"声坊台词库导出：": "声坊 セリフ帳の書き出し：", "声坊导出：": "声坊 書き出し：",
            "共 {n} 个音频。文件名就是台词 ID。": "音声 {n} 件。ファイル名はセリフ ID です。",
            "没有导出的句子：": "書き出していない行：",
            "这些句子导出了，但听写校对标了「可能念错」，建议再听一下：": "書き出しましたが、聞き取り校正で読み間違いの疑いがある行です。もう一度聞いてください：",
@@ -1957,7 +1972,9 @@ NOTE = {
            "没导出": "書き出していません"},
 }
 PRESET_TEXT = {   # 预设的名字和说明（界面那边由 i18n.js 翻，zip 说明在这里翻）
-    "en": {"原样": "As is",
+    "en": {
+           "Ogg Vorbis / 48 kHz / 单声道，直接放进 game 文件夹：第一种语言在 voice/，其他语言在 tl/<语言>/voice/。附带的 shengfang_voice.rpy 打开自动配音，renpy_add_ids.py 给剧本里的台词加上对应的 id。": "Ogg Vorbis / 48 kHz / mono, laid out for the game folder: the first language in voice/, the others in tl/<language>/voice/. shengfang_voice.rpy turns on automatic voice and renpy_add_ids.py adds the matching ids to your script.",
+"原样": "As is",
            "48 kHz / 16-bit PCM / 单声道。要做 3D 衰减就必须单声道，立体声素材 UE 不会空间化。":
                "48 kHz / 16-bit PCM / mono. 3D attenuation needs mono; UE won't spatialise stereo assets.",
            "48 kHz / 16-bit PCM / 单声道。": "48 kHz / 16-bit PCM / mono.",
@@ -1965,7 +1982,9 @@ PRESET_TEXT = {   # 预设的名字和说明（界面那边由 i18n.js 翻，zip
                "48 kHz / 24-bit, channels unchanged. Wwise does its own compression, so the sources keep full precision.",
            "48 kHz / 24-bit，声道保持原样。": "48 kHz / 24-bit, channels unchanged.",
            "不改采样率、不改位深、不动响度，只按命名规则打包。": "Sample rate, bit depth and loudness untouched; files are only renamed and packed."},
-    "ja": {"原样": "そのまま",
+    "ja": {
+           "Ogg Vorbis / 48 kHz / 单声道，直接放进 game 文件夹：第一种语言在 voice/，其他语言在 tl/<语言>/voice/。附带的 shengfang_voice.rpy 打开自动配音，renpy_add_ids.py 给剧本里的台词加上对应的 id。": "Ogg Vorbis / 48 kHz / モノラル。game フォルダにそのまま置ける構成です：最初の言語は voice/、他の言語は tl/<言語>/voice/。shengfang_voice.rpy で自動ボイスを有効にし、renpy_add_ids.py で台本の台詞に対応する id を付けます。",
+"原样": "そのまま",
            "48 kHz / 16-bit PCM / 单声道。要做 3D 衰减就必须单声道，立体声素材 UE 不会空间化。":
                "48 kHz / 16-bit PCM / モノラル。3D の距離減衰にはモノラルが必要で、ステレオ素材は UE で立体化されません。",
            "48 kHz / 16-bit PCM / 单声道。": "48 kHz / 16-bit PCM / モノラル。",
@@ -1974,6 +1993,25 @@ PRESET_TEXT = {   # 预设的名字和说明（界面那边由 i18n.js 翻，zip
            "48 kHz / 24-bit，声道保持原样。": "48 kHz / 24-bit、チャンネルはそのまま。",
            "不改采样率、不改位深、不动响度，只按命名规则打包。": "サンプリングレート・ビット深度・ラウドネスは変えず、命名ルールどおりにまとめるだけです。"},
 }
+
+
+RENPY_LANG = {"en": "english", "ja": "japanese", "zh": "schinese", "ko": "korean",
+              "fr": "french", "es": "spanish", "it": "italian"}
+
+
+def renpy_id(stem: str) -> str:
+    """Ren'Py 的台词 id 只能是字母、数字、下划线，不能数字开头。"""
+    s = re.sub(r"[^A-Za-z0-9_]", "_", stem)
+    return s if re.match(r"[A-Za-z_]", s) else "v_" + s
+
+
+def write_audio(audio, sr, sub, fmt="wav") -> bytes:
+    tmp = io.BytesIO()
+    if fmt == "ogg":
+        sf.write(tmp, audio, sr, format="OGG", subtype="VORBIS")
+    else:
+        sf.write(tmp, audio, sr, subtype=sub, format="WAV")
+    return tmp.getvalue()
 
 
 def note_lang(lang: str) -> str:
@@ -2206,15 +2244,14 @@ def export_for_engine(req: ExportRequest):
             if slib.is_reserved(arc):               # CON、NUL：Windows 上打不开也删不掉
                 arc = "_" + arc
             # 重名加固定的序号（-2、-3…），不用随机串：每次导出名字一样，重新导进引擎不会变成一批新资源
+            ext = pre.get("format", "wav")
             stem, k = arc, 2
-            while f"{arc}.wav".lower() in used:
+            while f"{arc}.{ext}".lower() in used:
                 arc, k = f"{stem}-{k}", k + 1
-            arc = f"{arc}.wav"
+            arc = f"{arc}.{ext}"
             used.add(arc.lower())
 
-            tmp = io.BytesIO()
-            sf.write(tmp, audio, sr, subtype=sub, format="WAV")
-            z.writestr(arc, tmp.getvalue())
+            z.writestr(arc, write_audio(audio, sr, sub, ext))
             report.append({"文件": e.file, "导出为": arc, "处理": notes})
 
         ul = note_lang(req.ui_lang)
@@ -3160,6 +3197,10 @@ def export_script(name: str, req: ScriptExportRequest):
         raise HTTPException(400, f"这个台词库没有 {'、'.join(bad)}。有的是：{'、'.join(lib['languages'])}")
     langs = want or lib["languages"]
     multi = len(langs) > 1
+    fmt = pre.get("format", "wav")
+    renpy = req.preset == "renpy"
+    native = lib["languages"][0] if lib["languages"][0] in langs else langs[0]   # UE 的原语言 / Ren'Py 的 voice/
+    ids = {}                                   # Ren'Py：台词 ID -> (renpy id, 原语言原文)
     align_installed = bool(req.subtitles and worker_installed("align"))
     align_ok = align_installed
     align_fail, suspect = [], []
@@ -3184,7 +3225,11 @@ def export_script(name: str, req: ScriptExportRequest):
             settings = speaker_settings(lib, ln["speaker"], L) or {}
             folder = L if (req.by_lang or multi) else ""
             stem = slib.export_stem(ln["id"], req.strip_prefix)
-            arc = f"{folder}/{stem}.wav" if folder else f"{stem}.wav"
+            if renpy:
+                stem = renpy_id(stem)
+                folder = "game/voice" if L == native else f"game/tl/{RENPY_LANG.get(L, L)}/voice"
+                ids[ln["id"]] = (stem, check_text(ln["langs"].get(lib["languages"][0], per)["text"]))
+            arc = f"{folder}/{stem}.{fmt}" if folder else f"{stem}.{fmt}"
             if arc.lower() in used:           # Windows 不分大小写：Hero_001 和 hero_001 解压会互相覆盖
                 skipped.append(f"{ln['id']}：导出名 {arc} 和 {used[arc.lower()]} 撞了（Windows 不分大小写）")
                 continue
@@ -3192,9 +3237,7 @@ def export_script(name: str, req: ScriptExportRequest):
             pinfo = {}
             audio, sr, sub, _ = prepare_export(p, mono=mono, trim=req.trim, rate=rate, lufs=lufs, peak=req.peak,
                                                fade_in=req.fade_in, fade_out=req.fade_out, bits=bits, info=pinfo)
-            tmp = io.BytesIO()
-            sf.write(tmp, audio, sr, subtype=sub, format="WAV")
-            z.writestr(arc, tmp.getvalue())
+            z.writestr(arc, write_audio(audio, sr, sub, fmt))
             bounds = subs.speech_bounds(audio, sr)
             if req.subtitles:
                 units, said = None, check_text(per["text"])
@@ -3209,7 +3252,7 @@ def export_script(name: str, req: ScriptExportRequest):
                 shifted = [{**u, "start": max(0.0, min(dur, u["start"] - pinfo.get("trim_start", 0.0))),
                             "end": max(0.0, min(dur, u["end"] - pinfo.get("trim_start", 0.0)))}
                            for u in units] if units else None
-                base = arc[:-4]
+                base = arc.rsplit(".", 1)[0]
                 items = subs.cues(said, shifted, bounds)
                 z.writestr(base + ".srt", subs.to_srt(items))
                 z.writestr(base + ".vtt", subs.to_vtt(items))
@@ -3227,6 +3270,37 @@ def export_script(name: str, req: ScriptExportRequest):
         w.writerows(rows)
         z.writestr("manifest.csv", "﻿" + mbuf.getvalue())
         ul = note_lang(req.ui_lang)
+        extra = []
+        if req.preset == "ue5":
+            if (ROOT / "unreal_import.py").is_file():      # 发布包里漏了也别让导出整个失败
+                z.write(ROOT / "unreal_import.py", "unreal_import.py")
+            z.writestr("shengfang_unreal.json", json.dumps({"library": lib.get("name") or lib["file"], "native": native},
+                                                           ensure_ascii=False, indent=1))
+            extra = [nt(ul, "导入 UE5：在编辑器里用「工具 > 执行 Python 脚本」运行 unreal_import.py。"
+                                                    "它会导入音频，为每个角色建 DialogueVoice、每句建 DialogueWave，"
+                                                    "其他语言放进 L10N 文件夹作为本地化资源。重新导出后再运行一次就会更新。")]
+        if renpy:
+            ib = io.StringIO()
+            iw = csv.writer(ib, lineterminator="\n")
+            iw.writerow(["id", "text", "line"])
+            iw.writerows([v[0], v[1], k] for k, v in ids.items())
+            z.writestr("voice_ids.csv", "﻿" + ib.getvalue())
+            if (ROOT / "renpy_add_ids.py").is_file():
+                z.write(ROOT / "renpy_add_ids.py", "renpy_add_ids.py")
+            z.writestr("game/shengfang_voice.rpy",
+                       "# Shengfang: play game/voice/<id>.ogg automatically for every line that has an id.\n"
+                       "# Other languages: game/tl/<language>/voice/<id>.ogg (the folder name must match your\n"
+                       "# translate <language> name; rename the folder if yours differs).\n"
+                       "define config.auto_voice = \"voice/{id}.ogg\"\n")
+            tl = sorted({RENPY_LANG.get(L, L) for L in langs if L != native})
+            extra = [nt(ul, "放进 Ren'Py：把 game 文件夹的内容合并进你游戏的 game 文件夹。"
+                                                    "shengfang_voice.rpy 打开自动配音：Ren'Py 播放一句台词时会找以它的 id 命名的语音。"),
+                     nt(ul, "剧本里的台词要带上 id（例如  e \"おはよう。\" id hero_001）。"
+                            "用 renpy_add_ids.py 自动加：python renpy_add_ids.py <你的 game 文件夹>，确认后加 --write。")]
+            if tl:
+                extra.append(nt(ul, "其他语言的文件夹名（{names}）要和你的 translate 语言名一致，不一致就改文件夹名。",
+                                names="、".join(tl)))
+        ul = note_lang(req.ui_lang)
         note = [f"{nt(ul, '声坊台词库导出：')}{lib.get('name')} ({nt(ul, pre['label'])})", "", nt(ul, pre["note"]), "",
                 nt(ul, "共 {n} 个音频。文件名就是台词 ID。", n=len(used)), ""]
         if skipped:
@@ -3234,6 +3308,8 @@ def export_script(name: str, req: ScriptExportRequest):
         if suspect:
             note += ["", nt(ul, "这些句子导出了，但听写校对标了「可能念错」，建议再听一下："),
                      *("  " + nt_reason(ul, s) for s in suspect)]
+        if extra:
+            note += ["", *extra]
         if req.subtitles:
             note += ["", nt(ul, "每句旁边有同名的 .srt、.vtt（字幕）和 .json（时间表：逐字时间和口型 A I U E O N）。")]
             if not align_installed:
