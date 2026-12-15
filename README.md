@@ -37,6 +37,32 @@ nothing you type or record ever leaves the computer.
   the versions that work on recent NVIDIA cards and Windows 11; one click on the Engines
   page installs it.
 
+## How it compares
+
+There are other free, local voice tools. The largest is
+[VoiceStudio](https://github.com/debpalash/VoiceStudio), which covers far more ground than
+Shengfang: macOS and Linux as well as Windows, dozens of engines and hundreds of languages,
+dictation and transcription, and a full pipeline that takes a finished video, translates it and
+dubs it. If that is what you need, use it.
+
+Shengfang does less, and is built for a different job:
+
+| | Shengfang | VoiceStudio (December 2026) |
+|---|---|---|
+| Starting point | a script: every line has an ID, status and takes | a video, a text box or an audio file |
+| Commercial use | every model it installs by default allows it | the default engine (OmniVoice) is non-commercial; its own model inventory clears no model for commercial use yet; a paid Pro build includes a licence for client work |
+| App licence | MIT | AGPL-3.0 |
+| Game engines | exports for UE5 (with an import script), Unity, Wwise, FMOD and Ren'Py | none mentioned in its docs |
+| Japanese / Chinese / English | a dedicated engine each, with laughs and sighs in Japanese | one default multilingual engine, others optional |
+| Platforms | Windows only | macOS, Windows, Linux, mobile preview, Docker |
+| Video | per-line subtitles, a timeline, a mixed track or muxed video | automatic transcription, translation and timing fit from the original video |
+
+In short: if you have a script with many characters and plan to sell the result, Shengfang is
+the safer fit. If you start from a video, or need a Mac, VoiceStudio does more. The VoiceStudio
+column comes from its README and
+[model inventory](https://github.com/debpalash/VoiceStudio/blob/main/docs/licensing/model-inventory.md)
+as of December 2026; check them for changes.
+
 ## What you need
 
 | | |
@@ -462,6 +488,28 @@ non-commercial models were left out, are in [THIRD_PARTY.md](THIRD_PARTY.md).
 - **能放心商用。**只收许可允许商用的模型，做出来的声音可以放进要卖的游戏、视频或书里。
 - **最麻烦的安装已经替你做好。**每个引擎住在自己的环境里，版本都在新的 NVIDIA 显卡和 Windows 11 上验证过；在「引擎」页点一下就能装。
 
+**和其他工具比**
+
+免费的本地语音工具不止声坊一个。最大的是 [VoiceStudio](https://github.com/debpalash/VoiceStudio)，
+覆盖面比声坊广得多：支持 macOS、Linux 和 Windows，引擎几十个、语言几百种，能听写、转写，
+还能拿一段成片视频直接转写、翻译、配音。要的是这些，就用它。
+
+声坊做的事少，针对的是另一种活：
+
+| | 声坊 | VoiceStudio（2026 年 12 月） |
+|---|---|---|
+| 起点 | 剧本：每句台词有 ID、状态和多个版本 | 视频、文本框或音频文件 |
+| 商用 | 默认安装的模型全部允许商用 | 默认引擎 OmniVoice 是非商用许可；它自己的模型清单里还没有一个确认可商用；付费的 Pro 版附带接单用的商用许可 |
+| 程序许可 | MIT | AGPL-3.0 |
+| 游戏引擎 | 导出给 UE5（带导入脚本）、Unity、Wwise、FMOD、Ren'Py | 文档里没提到 |
+| 日 / 中 / 英 | 各有专门引擎，日语能笑能叹气 | 默认一个多语言引擎，其他可选 |
+| 平台 | 只有 Windows | macOS、Windows、Linux、手机预览版、Docker |
+| 视频 | 每句字幕、对轨、混好的音轨或带声音的视频 | 从原视频自动转写、翻译、对齐时长 |
+
+简单说：手上是剧本、角色多、成品要卖，声坊更稳妥；从视频出发或者要用 Mac，VoiceStudio 能做的更多。
+VoiceStudio 一栏依据它 2026 年 12 月的 README 和
+[模型许可清单](https://github.com/debpalash/VoiceStudio/blob/main/docs/licensing/model-inventory.md)，以后可能有变。
+
 **所需规格**
 
 | | |
@@ -572,6 +620,29 @@ non-commercial models were left out, are in [THIRD_PARTY.md](THIRD_PARTY.md).
 - **音声を使う場所までつながる。**台本を一括で 1 行 1 ファイルに生成します。ゲームなら UE5 / Unity / Wwise / FMOD が求めるサンプリング周波数・ビット深度・チャンネル・ラウドネスで書き出せます。映像なら 1 行ごとに srt / vtt 字幕を付け、タイムラインで映像に合わせて配置し、ミックスした音声や音声入りの動画を書き出せます。UE5 向けには `unreal_import.py` が付き、エディタで一度実行すれば SoundWave・DialogueVoice・DialogueWave と他言語のローカライズ素材ができます（実際の Unreal ではまだ未検証）。Ren'Py 向けは `game` フォルダの構成で ogg ボイスを置き、自動ボイスを有効にする `.rpy` と、台本に `id` を付ける `renpy_add_ids.py` が付きます。
 - **安心して商用利用できる。**商用利用が認められたモデルだけを使っているので、生成した音声を販売するゲームや動画、書籍に入れられます。
 - **一番面倒なインストールは済ませてあります。**各エンジンは専用の環境に入っており、新しい NVIDIA のカードと Windows 11 で動作を確かめたバージョンです。「エンジン」タブでクリックするだけで入ります。
+
+**他のツールとの違い**
+
+無料のローカル音声ツールは声坊だけではありません。最大のものは [VoiceStudio](https://github.com/debpalash/VoiceStudio) で、
+声坊よりずっと幅広く対応しています。macOS・Linux・Windows で動き、エンジンは数十、言語は数百、
+音声入力や文字起こしもでき、完成した動画をそのまま文字起こし・翻訳・吹き替えまでできます。
+それが目的なら VoiceStudio を使ってください。
+
+声坊はできることを絞り、別の用途向けに作っています。
+
+| | 声坊 | VoiceStudio（2026 年 12 月時点） |
+|---|---|---|
+| 出発点 | 台本：セリフごとに ID・状態・テイクがある | 動画、テキスト欄、音声ファイル |
+| 商用利用 | 標準で入るモデルはすべて商用可 | 標準エンジン OmniVoice は非商用ライセンス。自身のモデル一覧でも商用可と確認済みのモデルはまだない。有料の Pro 版に受託用の商用ライセンスが付く |
+| アプリのライセンス | MIT | AGPL-3.0 |
+| ゲームエンジン | UE5（取り込みスクリプト付き）・Unity・Wwise・FMOD・Ren'Py 向けに書き出し | ドキュメントに記載なし |
+| 日・中・英 | 言語ごとに専用エンジン。日本語は笑い声やため息も出せる | 標準は多言語エンジン一つ、ほかは任意 |
+| 対応 OS | Windows のみ | macOS・Windows・Linux・モバイル（プレビュー）・Docker |
+| 動画 | セリフごとの字幕、タイムライン、ミックス音声や音声付き動画 | 元動画から自動で文字起こし・翻訳・尺合わせ |
+
+まとめると、キャラの多い台本があって成果物を販売するなら声坊のほうが安心です。動画から始める場合や Mac を使う場合は、VoiceStudio のほうができることが多いです。
+VoiceStudio の列は 2026 年 12 月時点の README と
+[モデルライセンス一覧](https://github.com/debpalash/VoiceStudio/blob/main/docs/licensing/model-inventory.md)によるもので、今後変わる可能性があります。
 
 **必要なスペック**
 
