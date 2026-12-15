@@ -77,13 +77,11 @@ echo ==== STEP 7 irodori >> "%LOG%"
 call "%~dp0setup_irodori.bat" < nul >> "%LOG%" 2>&1
 echo ---- irodori exit=%ERRORLEVEL% >> "%LOG%"
 
-echo [8/8] Installing Qwen3-TTS, Chatterbox and CosyVoice 3 ...
+echo [8/8] Installing Qwen3-TTS and CosyVoice 3 ...
 echo ==== STEP 8 qwen >> "%LOG%"
 call "%~dp0setup_qwen.bat" < nul >> "%LOG%" 2>&1
 echo ---- qwen exit=%ERRORLEVEL% >> "%LOG%"
-echo ==== STEP 8 chatterbox >> "%LOG%"
-call "%~dp0setup_chatterbox.bat" < nul >> "%LOG%" 2>&1
-echo ---- chatterbox exit=%ERRORLEVEL% >> "%LOG%"
+rem Chatterbox is optional since v0.3.3 (English uses Qwen3-TTS); install it from the Engines tab if you want it.
 echo ==== STEP 8 cosyvoice >> "%LOG%"
 call "%~dp0setup_cosyvoice.bat" < nul >> "%LOG%" 2>&1
 echo ---- cosyvoice exit=%ERRORLEVEL% >> "%LOG%"
@@ -92,7 +90,7 @@ echo Verifying ...
 echo ==== STEP 9 verify >> "%LOG%"
 echo -- main venv >> "%LOG%"
 ".venv\Scripts\python.exe" -c "import kokoro_onnx, misaki, fastapi; print('main ok')" >> "%LOG%" 2>&1
-for %%V in (".venv-qwen" ".venv-chatterbox" "irodori\.venv" "cosyvoice\.venv") do (
+for %%V in (".venv-qwen" "irodori\.venv" "cosyvoice\.venv") do (
   echo -- %%~V >> "%LOG%"
   "%%~V\Scripts\python.exe" -c "import torch; x=getattr(torch,'xpu',None); print(torch.__version__, 'cuda/rocm:', torch.cuda.is_available(), 'xpu:', bool(x and x.is_available()))" >> "%LOG%" 2>&1
 )

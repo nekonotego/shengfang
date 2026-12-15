@@ -21,8 +21,8 @@ nothing you type or record ever leaves the computer.
 - **Your script and your voice stay private.** Unreleased dialogue, lore and your own
   recordings never leave the machine; after the one-time model download it works offline.
 - **It sounds like a person.** Each language gets the engine that does it best —
-  Irodori-TTS for Japanese (laughs and sighs included), Chatterbox for English, CosyVoice 3
-  for Chinese, Qwen3-TTS for Korean, French, Spanish and Italian.
+  Irodori-TTS for Japanese (laughs and sighs included), CosyVoice 3 for Chinese, and Qwen3-TTS
+  for English, Korean, French, Spanish and Italian.
 - **The same character keeps the same voice.** Save a voice you like as a character and
   every later line is that same speaker, not a new random one.
 - **It goes all the way to where the audio is used.** Import a script into a line library where
@@ -43,7 +43,7 @@ nothing you type or record ever leaves the computer.
 |---|---|
 | OS | **Windows 10 / 11 only** (no macOS, no Linux) |
 | GPU | **NVIDIA** with a driver that supports CUDA 12.8 (tested; **8 GB VRAM is enough**). **AMD** Radeon and **Intel** Arc: experimental, see [GPU support](#gpu-support). No GPU: every engine still runs on the CPU, slowly |
-| Disk | about 21 GB for all four engines, plus about 4.5 GB more the first time you clone a voice with Qwen3-TTS. Each engine is optional — install only the languages you need |
+| Disk | about 18 GB for the three standard engines, plus about 4.5 GB the first time Qwen3-TTS clones a voice (it does for English lines of a three-language character). The optional Chatterbox adds about 3.3 GB. Each engine is optional — install only the languages you need |
 | Network | only for the first launch and for downloading engines; after that it works offline |
 | Python | not needed for the release download. Only on PCs with Smart App Control turned on, install a signed Python from python.org (see [Install notes](#install-notes-or-why-the-setup-scripts-look-the-way-they-do)) |
 
@@ -62,10 +62,11 @@ whose licences allow commercial use; the timeline already has tracks waiting for
 
 ## What it does
 
-- **Speech** — Japanese, English and Chinese each have a dedicated engine, with Korean,
-  French, Spanish and Italian handled by the multilingual one. The English engine
-  (Chatterbox) is no longer maintained upstream since Resemble AI wound it down in August 2026;
-  it still works, and a maintained replacement is being evaluated. Per-voice control over speed, emotion, tempo and pitch.
+- **Speech** — Japanese and Chinese each have a dedicated engine; English, Korean, French,
+  Spanish and Italian use Qwen3-TTS. English moved from Chatterbox to Qwen3-TTS in v0.3.3:
+  in a blind test of six lines Qwen3 won 11 of 12 comparisons and generates 3–4× faster, and
+  Resemble AI stopped maintaining Chatterbox in August 2026. Chatterbox stays available as an
+  optional engine. Per-voice control over speed, emotion, tempo and pitch.
   Japanese gets a reading preview and a user dictionary, so you can fix names the model
   mispronounces.
 - **Characters** — every generation records its seed, so a voice you like can be saved as a
@@ -150,7 +151,7 @@ folder); pass `--allow-missing` to accept that.
 | GPU | NVIDIA with CUDA 12.8 support (AMD and Intel: see [GPU support](#gpu-support)). 8 GB VRAM is enough: only one engine stays
         resident at a time, and the heaviest (Qwen3-TTS) peaks around 4.7 GB while generating.
         Developed on an RTX 5060 Laptop (sm_120, 7.9 GB). |
-| Disk | about 21 GB with all four engines installed, models included. Qwen3-TTS voice cloning downloads one more model (the Base model, about 4.5 GB) the first time it is used |
+| Disk | about 18 GB with the three standard engines installed, models included. Qwen3-TTS voice cloning downloads one more model (the Base model, about 4.5 GB) the first time it is used |
 | Python | Not needed for the release: `Shengfang.exe` fetches its own on first launch. On a PC with Smart App Control enforcing, install the signed Python 3.10 and 3.12 from python.org and use `start.bat` instead (see the install notes below). From source: 3.10+; the setup scripts build their own isolated environments |
 
 Without a GPU the four engines run on the CPU. On the development laptop one test line took
@@ -233,9 +234,9 @@ the app while an engine downloads.
 | | |
 |---|---|
 | Irodori-TTS | Japanese — the one worth having |
-| Chatterbox | English — MIT; Resemble AI reports it beat ElevenLabs in their blind tests |
 | CosyVoice 3 | Chinese — Alibaba reports 0.81% CER for the RL weights Shengfang uses; 18 dialects |
-| Qwen3-TTS | Korean, French, Spanish, Italian — and a fallback for zh/ja/en |
+| Qwen3-TTS | English, Korean, French, Spanish, Italian — and a fallback for zh/ja |
+| Chatterbox | optional English engine — MIT; no longer maintained upstream since August 2026 |
 
 The equivalent scripts (`setup_irodori.bat`, `setup_chatterbox.bat`,
 `setup_cosyvoice.bat`, `setup_qwen.bat`) still work if you prefer a console.
@@ -391,9 +392,10 @@ Measured on an RTX 5060 Laptop (8 GB), November–December 2026:
 | | first load | per generation |
 |---|---|---|
 | Japanese (Irodori v5-Small, INT8) | about 45 s | about 2.5× the length of the audio (40 sampling steps) |
-| English (Chatterbox) | about 2 min | about 5× the length of the audio |
+| English (Qwen3-TTS) | about 45–80 s | about 0.5–0.7× the length of the audio |
 | Chinese (CosyVoice 3) | about 3.5 min | first line about 7× the audio length (warm-up included; later lines not measured yet) |
 | Korean / French / Spanish / Italian (Qwen3-TTS) | about 30 s | about 1.3× real-time |
+| English (Chatterbox, optional) | about 2 min | about 2–5× the length of the audio |
 
 Memory and disk, measured on the same machine in December 2026 (v0.3.1; Irodori in v0.3.2). VRAM is the peak while
 generating one line, on top of what other programs use; disk is the engine's environment plus its
@@ -403,10 +405,10 @@ page shows the same numbers.
 | | VRAM | disk |
 |---|---|---|
 | Irodori-TTS | about 3.6 GB | about 6.8 GB |
-| Chatterbox | about 3.4 GB | about 8.0 GB |
 | CosyVoice 3 | about 3.5 GB | about 11 GB |
 | Qwen3-TTS | about 4.7 GB | about 9.1 GB (17.5 GB once preset, description and cloning have all been used) |
 | Align & check | about 3.6 GB | about 8.8 GB |
+| Chatterbox (optional) | about 3.4 GB | about 8.0 GB |
 
 Qwen3-TTS runs through [faster-qwen3-tts](https://github.com/andimarafioti/faster-qwen3-tts),
 which replays each decoding step as a captured CUDA graph. Same weights, same output quality;
@@ -454,7 +456,7 @@ non-commercial models were left out, are in [THIRD_PARTY.md](THIRD_PARTY.md).
 
 - **台词随便改。**剧本总要反复改，云服务每重新生成一次都要计费。声坊在你自己的显卡上跑，不按字收费，也没有额度上限。
 - **剧本和声音不外传。**没发布的台词、世界观设定、你自己的录音都留在本机；模型下载一次之后，断网也能用。
-- **像真人说话。**每种语言用最擅长它的引擎：日语 Irodori-TTS（能做笑声叹气）、英语 Chatterbox、中文 CosyVoice 3、韩法西意 Qwen3-TTS。
+- **像真人说话。**每种语言用最擅长它的引擎：日语 Irodori-TTS（能做笑声叹气）、中文 CosyVoice 3，英语和韩法西意用 Qwen3-TTS。
 - **同一个角色永远是同一个声音。**把喜欢的声线存成角色，之后每一句都是同一个人，不会每次换一个。
 - **一路做到用声音的地方。**整份剧本批量出音（一行一个文件）。做游戏：按 UE5 / Unity / Wwise / FMOD 要求的采样率、位深、声道和响度导出。做视频：每句带 srt / vtt 字幕，在时间轴上对着画面摆好，导出混好的音轨或带声音的视频。UE5 的导出附带 `unreal_import.py`，在编辑器里运行一次就建好 SoundWave、DialogueVoice、DialogueWave 和其他语言的本地化资源（还没在真的 Unreal 里跑过）；Ren'Py 的导出按 `game` 文件夹的结构放好 ogg 语音，附带打开自动配音的 `.rpy` 和给剧本加 `id` 的 `renpy_add_ids.py`。
 - **能放心商用。**只收许可允许商用的模型，做出来的声音可以放进要卖的游戏、视频或书里。
@@ -466,7 +468,7 @@ non-commercial models were left out, are in [THIRD_PARTY.md](THIRD_PARTY.md).
 |---|---|
 | 系统 | **只支持 Windows 10 / 11**（不支持 macOS、Linux） |
 | 显卡 | **NVIDIA**（驱动支持 CUDA 12.8，已测试，**8 GB 显存够用**）；**AMD** Radeon 和 **Intel** Arc 为实验性支持；没有显卡也能用 CPU 跑，只是慢 |
-| 硬盘 | 四个引擎全装约 21 GB；第一次用 Qwen3-TTS 克隆声音时还要再下载约 4.5 GB。引擎都可以按需只装需要的语言 |
+| 硬盘 | 三个标准引擎约 18 GB；第一次用 Qwen3-TTS 克隆声音（三语同声的英语台词会用到）时再下载约 4.5 GB；可选的 Chatterbox 另加约 3.3 GB。引擎都可以按需只装需要的语言 |
 | 网络 | 只有第一次启动和下载引擎时需要，之后离线可用 |
 | Python | 下载发布版不需要。只有开着「智能应用控制」的电脑，需要装 python.org 的签名版 Python（见下文） |
 
@@ -495,9 +497,9 @@ non-commercial models were left out, are in [THIRD_PARTY.md](THIRD_PARTY.md).
 | | 引擎 | 许可 | 特点 |
 |---|---|---|---|
 | 日语 | Irodori-TTS v5 | MIT | 表情丰富，能做笑声叹气，文本里写标签控制演法 |
-| 英语 | Chatterbox | MIT | 官方盲测胜过 ElevenLabs，几秒录音就能克隆 |
 | 中文 | CosyVoice 3（RL 版） | Apache-2.0 | 官方公布字错率 0.81%，18 种方言 |
-| 韩/法/西/意 | Qwen3-TTS | Apache-2.0 | 22 个预设音色，中日英也能兜底 |
+| 英/韩/法/西/意 | Qwen3-TTS | Apache-2.0 | 预设音色、文字描述声音、克隆；中日也能兜底。v0.3.3 起英语改用它：盲听 12 组赢 11 组，生成快 3–4 倍 |
+| 英语（可选） | Chatterbox | MIT | 开发方 2026 年 8 月起停止维护，留作可选 |
 
 另外带一个 Kokoro 用来快速预览时序，它不像真人——其他几个就是为这个加的。
 
@@ -516,7 +518,7 @@ non-commercial models were left out, are in [THIRD_PARTY.md](THIRD_PARTY.md).
 再按命名规则打包。
 
 **硬件**：**只支持 Windows**（Windows 10/11；AMD 需要 Windows 11），不支持 macOS 和 Linux——安装和启动脚本只为 Windows 写。显卡以支持 CUDA 12.8 的 NVIDIA 为准，AMD 和 Intel 为实验性支持（见上方「显卡支持」）。8 GB 显存够用——同一时间只加载一个
-引擎，最重的 Qwen3-TTS 生成时峰值约 4.7 GB。四个引擎全装约 21 GB（含模型）。
+引擎，最重的 Qwen3-TTS 生成时峰值约 4.7 GB。三个标准引擎约 18 GB（含模型）。
 开发机是 RTX 5060 Laptop（sm_120，7.9 GB）。
 
 **安装**：下载发布的文件夹，解压到任意位置，双击 `Shengfang.exe`。**连 Python 都不用装**——
@@ -565,7 +567,7 @@ non-commercial models were left out, are in [THIRD_PARTY.md](THIRD_PARTY.md).
 
 - **セリフは何度でも直せる。**台本は何度も書き直すもので、クラウドサービスは生成し直すたびに課金されます。声坊は自分の GPU で動くので、文字数課金も上限もありません。
 - **台本も声も外に出ない。**未発表のセリフ、世界観の設定、自分の録音は手元に残ります。モデルを一度ダウンロードすれば、オフラインでも使えます。
-- **人が喋っているように聞こえる。**言語ごとに一番得意なエンジンを使います。日本語は Irodori-TTS（笑い声やため息も出せます）、英語は Chatterbox、中国語は CosyVoice 3、韓・仏・西・伊は Qwen3-TTS です。
+- **人が喋っているように聞こえる。**言語ごとに一番得意なエンジンを使います。日本語は Irodori-TTS（笑い声やため息も出せます）、中国語は CosyVoice 3、英語と韓・仏・西・伊は Qwen3-TTS です。
 - **同じキャラクターはずっと同じ声。**気に入った声をキャラクターとして保存すれば、以後のセリフはすべて同じ話者になります。
 - **音声を使う場所までつながる。**台本を一括で 1 行 1 ファイルに生成します。ゲームなら UE5 / Unity / Wwise / FMOD が求めるサンプリング周波数・ビット深度・チャンネル・ラウドネスで書き出せます。映像なら 1 行ごとに srt / vtt 字幕を付け、タイムラインで映像に合わせて配置し、ミックスした音声や音声入りの動画を書き出せます。UE5 向けには `unreal_import.py` が付き、エディタで一度実行すれば SoundWave・DialogueVoice・DialogueWave と他言語のローカライズ素材ができます（実際の Unreal ではまだ未検証）。Ren'Py 向けは `game` フォルダの構成で ogg ボイスを置き、自動ボイスを有効にする `.rpy` と、台本に `id` を付ける `renpy_add_ids.py` が付きます。
 - **安心して商用利用できる。**商用利用が認められたモデルだけを使っているので、生成した音声を販売するゲームや動画、書籍に入れられます。
@@ -577,7 +579,7 @@ non-commercial models were left out, are in [THIRD_PARTY.md](THIRD_PARTY.md).
 |---|---|
 | OS | **Windows 10 / 11 のみ**（macOS・Linux には非対応） |
 | GPU | **NVIDIA**（CUDA 12.8 対応ドライバー、動作確認済み、**VRAM 8 GB で足ります**）。**AMD** Radeon と **Intel** Arc は実験的サポート。GPU がなくても CPU で動きますが遅くなります |
-| ディスク | 4 つのエンジンすべてで約 21 GB。Qwen3-TTS で初めて声をクローンするときに、さらに約 4.5 GB をダウンロードします。エンジンは必要な言語の分だけ入れれば十分です |
+| ディスク | 標準の 3 エンジンで約 18 GB。Qwen3-TTS で初めて声をクローンするとき（3 言語で同じ声にするキャラの英語セリフで使います）に、さらに約 4.5 GB をダウンロードします。任意の Chatterbox は約 3.3 GB 増えます。エンジンは必要な言語の分だけ入れれば十分です |
 | ネットワーク | 初回起動とエンジンのダウンロード時だけ必要。その後はオフラインで使えます |
 | Python | 配布版には不要です。スマート アプリ コントロールが有効なパソコンだけ、python.org の署名付き Python が必要です（下記参照） |
 
@@ -607,9 +609,9 @@ non-commercial models were left out, are in [THIRD_PARTY.md](THIRD_PARTY.md).
 | | エンジン | ライセンス | 特徴 |
 |---|---|---|---|
 | 日本語 | Irodori-TTS v5 | MIT | 表情豊かで、笑いやため息も出せる。テキスト内のタグで演技を指定 |
-| 英語 | Chatterbox | MIT | 開発元のブラインド評価で ElevenLabs を上回る。数秒の録音で複製 |
 | 中国語 | CosyVoice 3（RL 版） | Apache-2.0 | 公式発表の文字誤り率 0.81%、方言 18 種 |
-| 韓・仏・西・伊 | Qwen3-TTS | Apache-2.0 | プリセット音声 22 種。中日英にも使える |
+| 英・韓・仏・西・伊 | Qwen3-TTS | Apache-2.0 | プリセット音声・文章での声の設計・複製。中日にも使える。v0.3.3 から英語もこれに：ブラインド比較 12 組中 11 組で勝ち、生成は 3〜4 倍速い |
+| 英語（任意） | Chatterbox | MIT | 開発元が 2026 年 8 月にメンテナンスを終了。任意のエンジンとして残す |
 
 ほかにタイミング確認用の Kokoro も入っていますが、人の声には聞こえません。
 だからこそ他のエンジンを用意しています。
@@ -634,7 +636,7 @@ Enter でセリフ編集と、キーボードだけで進められます。コ�
 
 **動作環境**：**Windows 専用**（Windows 10/11。AMD は Windows 11 が必要）です。macOS と Linux には対応していません。セットアップと起動のスクリプトが Windows 向けだからです。GPU は CUDA 12.8 対応の NVIDIA が基準で、AMD と Intel は実験的サポートです（上の「GPU サポート」を参照）。同時に読み込まれる
 エンジンは一つだけなので VRAM は 8 GB で足ります（最も重い Qwen3-TTS が生成時のピークで約 4.7 GB）。
-四つすべて入れるとモデルを含めて約 21 GB。開発機は RTX 5060 Laptop（sm_120、7.9 GB）です。
+標準の三つでモデルを含めて約 18 GB。開発機は RTX 5060 Laptop（sm_120、7.9 GB）です。
 
 **インストール**：配布フォルダをダウンロードし、好きな場所に展開して `Shengfang.exe` を
 ダブルクリックするだけです。**Python も必要ありません。** 初回だけ小さなウィンドウが開いて
