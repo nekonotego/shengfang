@@ -13,9 +13,10 @@ This folder is only 11 MB because it ships no speech models. Install the ones
 you want from the app's own Engines (引擎) tab:
 
   Japanese  Irodori-TTS    expressive; can laugh and sigh
-  English   Chatterbox     beat ElevenLabs in its maker's blind tests; clones from seconds of audio
   Chinese   CosyVoice 3    0.81% character error rate (official), 18 dialects
-  Others    Qwen3-TTS      Korean, French, Spanish, Italian; 22 preset voices
+  English   Qwen3-TTS      also Korean, French, Spanish, Italian; preset voices,
+  and more                 voices from a description, cloning
+  (optional) Chatterbox    older English engine, no longer maintained upstream
 
 Each engine is a multi-gigabyte download, and you can keep using the rest of the
 app while one installs.

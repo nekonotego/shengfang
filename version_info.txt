@@ -1,18 +1,18 @@
 # PyInstaller 版本资源：决定右键属性里显示的名字、版本、说明。
 # 没有这个的话 exe 在属性面板里是一片空白，看着就不像正经软件。
 VSVersionInfo(
-  ffi=FixedFileInfo(filevers=(0, 3, 2, 0), prodvers=(0, 3, 2, 0),
+  ffi=FixedFileInfo(filevers=(0, 3, 3, 0), prodvers=(0, 3, 3, 0),
                     mask=0x3f, flags=0x0, OS=0x40004, fileType=0x1, subtype=0x0, date=(0, 0)),
   kids=[
     StringFileInfo([StringTable('080404B0', [
         StringStruct('CompanyName', 'Shengfang'),
         StringStruct('FileDescription', '声坊 — 本地语音 / 音效 / 音乐工作台'),
-        StringStruct('FileVersion', '0.3.2.0'),
+        StringStruct('FileVersion', '0.3.3.0'),
         StringStruct('InternalName', 'Shengfang'),
         StringStruct('LegalCopyright', 'MIT License'),
         StringStruct('OriginalFilename', 'Shengfang.exe'),
         StringStruct('ProductName', '声坊 Shengfang'),
-        StringStruct('ProductVersion', '0.3.2.0')])]),
+        StringStruct('ProductVersion', '0.3.3.0')])]),
     VarFileInfo([VarStruct('Translation', [0x0804, 1200])])
   ]
 )

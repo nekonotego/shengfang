@@ -916,7 +916,7 @@ def voices():
                            "gender": ("女声" if m["sex"] == "f" else "男声") + " · 我的混合"})
         result.append({"code": code, "label": label, "engine": "kokoro", "voices": vs})
     # 主力引擎排在前面：日语 Irodori、英语 Qwen3；Kokoro 只作快速预览
-    order = ["ja-irodori", "en-chatterbox", "zh-cosyvoice", "en-qwen", "zh-qwen", "ja-qwen", "ko-qwen", "fr-qwen",
+    order = ["ja-irodori", "en-qwen", "zh-cosyvoice", "en-chatterbox", "zh-qwen", "ja-qwen", "ko-qwen", "fr-qwen",
              "es-qwen", "it-qwen", AIVIS_LANG, "ja", "en-us", "en-gb"]
     # 排序表漏了某个语言不该让整个接口 500——没列出来的排到最后就好
     result.sort(key=lambda l: order.index(l["code"]) if l["code"] in order else len(order))
@@ -1221,10 +1221,11 @@ SETUP_NOTES = {
                  "本程序已经接好仓库自带的一段中文女声，所以装完就能直接生成；"
                  "要做自己的角色，在「试音」页的「克隆音色」里上传 5–10 秒干净录音，存成角色之后"
                  "同一个角色每次都是同一个声音。",
-    "chatterbox": "Chatterbox，英语主力（Resemble AI，MIT）。官方盲测里胜过 ElevenLabs，"
+    "chatterbox": "Chatterbox（Resemble AI，MIT），可选的英语引擎。开发方 2026 年 8 月起已停止维护；"
+                  "v0.3.3 起英语默认改用 Qwen3-TTS，不装它也完全可以。"
                   "5–10 秒录音就能克隆。输出带听不见的 PerTh 水印，用来标明这是 AI 生成的。",
-    "qwen": "Qwen3-TTS（阿里，Apache 2.0）。负责韩语、法语、西班牙语、意大利语，"
-            "中日英也能兜底。有预设音色，也能用文字描述声音。预设、描述、克隆各是一个模型，第一次用到时才下载。",
+    "qwen": "Qwen3-TTS（阿里，Apache 2.0）。英语主力，也负责韩语、法语、西班牙语、意大利语，"
+            "中日也能兜底。有预设音色，也能用文字描述声音。预设、描述、克隆各是一个模型，第一次用到时才下载（克隆用的 Base 约 4.5 GB）。",
     "irodori": "Irodori-TTS v5，日语主力（Aratako，MIT），能做笑声叹气这类表情；"
                "在文本里写 [soft giggle]、[pause] 这类英文标签控制演法。N 卡用作者发布的 INT8 权重（1.4 GB）。"
                "MIT 之外作者另有伦理限制：不许未经本人同意冒充别人的声音。",
@@ -2389,9 +2390,11 @@ def save_script(lib: dict) -> None:
 #   日语 Irodori 0.86（认对 7/8）、Qwen3 0.83（8/8）；
 #   英语 Chatterbox 0.84（8/8，最低 0.79）、Qwen3 0.82（7/8，有一句只有 0.56）；
 #   中文 Qwen3 0.86（8/8，和别人差 0.17）、CosyVoice 0.87（8/8，但和别人只差 0.12，大家都更像）。
+# 英语 2026-12-15 改成 Qwen3 优先：相似度两者差不多，但盲听（同 6 句，Qwen3 对 Chatterbox）12 组里
+# Qwen3 赢 11 组，生成也快 3–4 倍；Chatterbox 的开发方 8 月起停止维护。
 # 再用两个角色的三语 6 句剧本（tests/pc_multilang_flow.py）比中文：
 #   Qwen3 和身份音频 0.77（最低 0.61，6 句认错 2 句）；CosyVoice 0.87（最低 0.74，6/6）。所以中文用 CosyVoice。
-XLANG_CANDIDATES = {"ja": ["ja-irodori", "ja-qwen"], "en": ["en-chatterbox", "en-qwen"],
+XLANG_CANDIDATES = {"ja": ["ja-irodori", "ja-qwen"], "en": ["en-qwen", "en-chatterbox"],
                     "zh": ["zh-cosyvoice", "zh-qwen"], "ko": ["ko-qwen"], "fr": ["fr-qwen"],
                     "es": ["es-qwen"], "it": ["it-qwen"]}
 
@@ -2428,6 +2431,8 @@ def xlang_engine(lib: dict, speaker: str, lang: str) -> str:
     """这个角色在某种（非原文）语言里用哪个引擎：角色自己选的，否则默认值。"""
     entry = (lib.get("cast") or {}).get(speaker) or {}
     tag = ((entry.get("langs") or {}).get(lang) or {}).get("lang") or xlang_default(lang)
+    if tag in ENGINE_LANGS and not worker_installed(ENGINE_LANGS[tag][0]):
+        tag = xlang_default(lang)            # 选过的引擎卸掉了（比如 Chatterbox）：换成装着的默认引擎
     return tag if tag in ENGINE_LANGS and slib.lang_code(tag) == lang else ""
 
 

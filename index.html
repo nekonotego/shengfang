@@ -2735,9 +2735,9 @@ function renderLangs() {
   /* 按引擎分组。Irodori 和 Qwen 能力不同，Kokoro 只是快速预览，
      十一个标签并排摊着看不出区别。 */
   const groupOf = (l) => l.engine === "irodori" ? "日语主力 · Irodori"
-    : l.engine === "chatterbox" ? "英语主力 · Chatterbox"
+    : l.engine === "chatterbox" ? "英语（可选） · Chatterbox"
     : l.engine === "cosyvoice" ? "中文主力 · CosyVoice 3"
-    : (l.engine === "qwen" ? "多语言 · Qwen3"
+    : (l.engine === "qwen" ? "英语和多语言 · Qwen3"
       : (l.engine === "aivis" ? "AivisSpeech" : "快速预览 · Kokoro"));
   const box = $("langs");
   box.textContent = "";

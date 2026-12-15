@@ -12,7 +12,7 @@
 
 #define AppName "声坊"
 #define AppNameEn "Shengfang"
-#define AppVersion "0.3.2"
+#define AppVersion "0.3.3"
 #define AppExe "Shengfang.exe"
 #define SrcDir "release\Shengfang"
 
