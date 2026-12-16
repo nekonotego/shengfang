@@ -38,12 +38,16 @@ class Server(uvicorn.Server):
         pass
 
 
-WORKER_PORTS = {7861, 7862, 7863, 8001}   # 引擎各自占用，界面不能抢
+# 引擎各自占用的端口，界面不能抢。以前这里是写死的 {7861, 7862, 7863, 8001}，
+# 而引擎后来占到了 7866：界面拿到 7864 之后，Chatterbox / CosyVoice / 对齐组件
+# 就绑不上端口，看上去像「进程意外退出」。所以直接问 app.py 要。
+def worker_ports(backend) -> set:
+    return {w["port"] for w in backend.WORKERS.values()} | {8001}
 
 
-def free_port(start: int, tries: int = 20) -> int:
+def free_port(start: int, tries: int = 20, busy=frozenset()) -> int:
     for p in range(start, start + tries):
-        if p in WORKER_PORTS:
+        if p in busy:
             continue
         with socket.socket() as s:
             if s.connect_ex((HOST, p)) != 0:
@@ -73,7 +77,7 @@ def main() -> int:
     except Exception as e:
         log("清理旧引擎进程时出错（不影响启动）：%s" % e)
 
-    port = free_port(PORT)
+    port = free_port(PORT, busy=worker_ports(backend))
     server = Server(uvicorn.Config(backend.app, host=HOST, port=port, log_level="warning"))
     threading.Thread(target=server.run, daemon=True).start()
     if not wait_up(port):

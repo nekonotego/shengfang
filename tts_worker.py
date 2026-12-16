@@ -911,7 +911,12 @@ class Handler(BaseHTTPRequestHandler):
             return False
         if not (self.headers.get("Content-Type") or "").lower().startswith("application/json"):
             return False
-        return not TOKEN or hmac.compare_digest(self.headers.get("X-Shengfang-Token", ""), TOKEN)
+        if not TOKEN:
+            # 主程序启动引擎时一定会给令牌（SHENGFANG_WORKER_TOKEN）。没有令牌说明是手工
+            # 拉起来的，那本机上任何程序都能驱动它——包括你打开的网页里的脚本。
+            # 以前这种情况一律放行，等于白送一个无人看守的生成接口。
+            return False
+        return hmac.compare_digest(self.headers.get("X-Shengfang-Token", ""), TOKEN)
 
     def do_GET(self):
         if not self._local():
@@ -987,6 +992,10 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
+
+if not TOKEN:
+    print("注意：没有 SHENGFANG_WORKER_TOKEN，本进程只回状态，不接受生成请求。"
+          "手工调试时请设置这个环境变量（任意 32 位以上的随机字符串）。", flush=True)
 
 threading.Thread(target=load, daemon=True).start()
 ThreadingHTTPServer(("127.0.0.1", args.port), Handler).serve_forever()
