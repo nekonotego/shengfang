@@ -19,8 +19,8 @@ open an issue first so two people don't build the same thing.
 
 ## Next
 
-- **More of the local API.** `POST /v1/tts` exists ([docs/api.md](docs/api.md)). Next: an
-  OpenAI-compatible `/v1/audio/speech`, and calls to generate or export a whole line library.
+- **Local API clients.** The API covers everything ([docs/api.md](docs/api.md)); small ready-made
+  clients would help: a Python package, an Unreal Editor plugin, a Godot add-on.
 - **Dub from a subtitle file.** Import an `.srt` or `.vtt`, generate each cue in a chosen voice,
   and fit it to the cue's timing. Today the timeline does this by hand.
 - **Installer tested end to end.** Install, first launch, engine setup and uninstall on a clean
