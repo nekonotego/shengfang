@@ -3,7 +3,7 @@
 Everything Shengfang can do is available to other programs on the same PC through one HTTP interface under `/v1/`: speaking a line (in Shengfang's own format or OpenAI's), listing voices, managing engines, and the whole line-library workflow from import to export. Voice assistants, game-engine editor plugins, build scripts and other apps all use the same rules.
 
 - **Address:** `http://127.0.0.1:7860/v1/`. Shengfang has to be running. If port 7860 is taken it uses the next free one, up to 7879.
-- **Format:** requests and responses are JSON unless noted. Errors are `{"detail": "..."}` with a normal HTTP status.
+- **Format:** requests and responses are JSON unless noted. Errors are `{"detail": "..."}` with a normal HTTP status. Messages are in English; send `Accept-Language: zh` or `ja` to get them in Chinese or Japanese.
 - **Machine-readable spec:** `GET /v1/openapi.json` (OpenAPI 3), for generating a client in any language.
 
 ## Rules for callers
@@ -14,7 +14,9 @@ Only programs on this PC can call it, never web pages:
 - send no `Origin` header (programs don't, browsers always do);
 - every `POST` needs a `Content-Type` other than `text/plain`, `application/x-www-form-urlencoded` or `multipart/form-data`. Use `application/json`, even with an empty body (`{}`).
 
-To turn the whole API off, start Shengfang with the environment variable `SHENGFANG_API=0`.
+Any program on this PC can call it, including programs run by other Windows users on the same machine. On a shared PC, turn it off.
+
+**Turning it on and off:** the **Local API** switch on Shengfang's Engines page (on by default, remembered between runs). Starting Shengfang with the environment variable `SHENGFANG_API=0` forces it off, and the switch can't turn it back on.
 
 ## Speech
 
@@ -114,6 +116,6 @@ Then save the voice you want as a character named `ultron` in Shengfang. The tim
 
 ---
 
-**中文简述：** 声坊能做的事，都可以由本机其他程序通过 `http://127.0.0.1:7860/v1/` 这一套接口调用，包括说一句话（声坊格式 `/v1/tts` 和 OpenAI 格式 `/v1/audio/speech`）、查声音、加载和释放引擎，以及台词库的整套流程：导入、配角色、加语言、生成、看进度、导出。机器可读的说明在 `/v1/openapi.json`。网页调用不了；设置 `SHENGFANG_API=0` 可以关掉。
+**中文简述：** 声坊能做的事，都可以由本机其他程序通过 `http://127.0.0.1:7860/v1/` 这一套接口调用，包括说一句话（声坊格式 `/v1/tts` 和 OpenAI 格式 `/v1/audio/speech`）、查声音、加载和释放引擎，以及台词库的整套流程：导入、配角色、加语言、生成、看进度、导出。机器可读的说明在 `/v1/openapi.json`。网页调用不了；在「引擎」页的「本机接口」开关可以关掉；电脑多人共用时建议关掉。错误信息默认是英文，请求头带 `Accept-Language: zh` 就返回中文。
 
-**日本語の要約：** 声坊でできることは、同じ PC の他のプログラムから `http://127.0.0.1:7860/v1/` の共通 API で呼び出せます。1 行の読み上げ（声坊形式 `/v1/tts`、OpenAI 互換 `/v1/audio/speech`）、声の一覧、エンジンの読み込み・解放、セリフ帳の取り込みから書き出しまでの一連の流れに対応しています。仕様は `/v1/openapi.json` にあります。Web ページからは呼べず、`SHENGFANG_API=0` で無効にできます。
+**日本語の要約：** 声坊でできることは、同じ PC の他のプログラムから `http://127.0.0.1:7860/v1/` の共通 API で呼び出せます。1 行の読み上げ（声坊形式 `/v1/tts`、OpenAI 互換 `/v1/audio/speech`）、声の一覧、エンジンの読み込み・解放、セリフ帳の取り込みから書き出しまでの一連の流れに対応しています。仕様は `/v1/openapi.json` にあります。Web ページからは呼べず、「エンジン」タブの「ローカル API」スイッチでオフにできます。共用 PC ではオフを推奨します。エラーメッセージは既定で英語で、`Accept-Language: ja` を付けると日本語になります。

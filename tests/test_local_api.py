@@ -109,9 +109,9 @@ def test_does_not_swap_engines_while_shengfang_is_busy(env, monkeypatch):
     monkeypatch.setattr(app, "worker_status", lambda e: {"installed": True, "ready": False, "running": False,
                                                          "error": None, "title": e})
     monkeypatch.setattr(app, "worker_start", lambda e: started.append(e))
-    with app.busy("生成台词库"):
+    with app.busy("台词库生成中"):
         r = post(c, {"text": "hi", "lang": "en", "voice": "ultron"})
-    assert r.status_code == 503 and "生成台词库" in r.json()["detail"]
+    assert r.status_code == 503 and "generating a line library" in r.json()["detail"]
     assert not started
 
 
@@ -137,11 +137,34 @@ def test_the_window_only_api_still_needs_its_header(env):
     assert c.post("/api/tts", content=json.dumps({"text": "hi"}), headers=J).status_code == 403
 
 
-def test_it_can_be_switched_off(env, monkeypatch):
+def test_it_can_be_switched_off_in_the_window(env):
+    """引擎页的「本机接口」开关：关掉以后 /v1 全部 404，再打开就恢复；开关状态存在文件里。"""
     app, c, calls = env
-    monkeypatch.setattr(app, "API_ON", False)
+    W = {"X-Shengfang": "1", **J}
+    assert c.get("/api/local-api", headers=W).json()["enabled"] is True
+    assert c.post("/api/local-api", content=json.dumps({"enabled": False}), headers=W).json()["enabled"] is False
     assert post(c, {"text": "hi", "lang": "en", "voice": "ultron"}).status_code == 404
     assert c.get("/v1/voices").status_code == 404
+    assert app.API_SETTINGS.exists()
+    c.post("/api/local-api", content=json.dumps({"enabled": True}), headers=W)
+    assert post(c, {"text": "hi", "lang": "en", "voice": "ultron"}).status_code == 200
+
+
+def test_the_switch_needs_the_window_header(env):
+    """别的程序不能自己把接口打开或关掉：开关在 /api 下，要 X-Shengfang。"""
+    app, c, calls = env
+    assert c.post("/api/local-api", content=json.dumps({"enabled": False}), headers=J).status_code == 403
+    assert c.post("/v1/local-api", content=json.dumps({"enabled": False}), headers=J).status_code in (404, 405)
+
+
+def test_environment_variable_forces_it_off(env, monkeypatch):
+    app, c, calls = env
+    monkeypatch.setattr(app, "API_ON", False)
+    W = {"X-Shengfang": "1", **J}
+    assert post(c, {"text": "hi", "lang": "en", "voice": "ultron"}).status_code == 404
+    d = c.get("/api/local-api", headers=W).json()
+    assert d["forced_off"] and not d["enabled"]
+    assert c.post("/api/local-api", content=json.dumps({"enabled": True}), headers=W).status_code == 409
 
 
 def test_voices_lists_characters_and_presets(env):
@@ -327,3 +350,29 @@ def test_settings_refuse_unknown_speakers_and_title_keeps_the_path(env):
     r = c.post("/v1/libraries/demo/settings", content=json.dumps({"title": "Chapter 1"}), headers=J)
     assert r.status_code == 200
     assert c.get("/v1/libraries/demo").json()["name"] == "Chapter 1"
+
+
+# ---------------------------------------------------------------- 消息语言
+
+def test_errors_are_english_by_default_and_follow_accept_language(env):
+    app, c, calls = env
+    body = {"text": "hi", "lang": "en", "voice": "nobody"}
+    en = post(c, body).json()["detail"]
+    assert en.startswith("Can't find the voice") and "Ultron" in en and not any("\u4e00" <= ch <= "\u9fff" for ch in en)
+    assert post(c, body, **{"Accept-Language": "zh-CN,zh;q=0.9"}).json()["detail"].startswith("找不到声音")
+    assert post(c, body, **{"Accept-Language": "ja"}).json()["detail"].startswith("声「nobody」")
+
+
+def test_refusals_explain_the_v1_rule_in_english(env):
+    app, c, calls = env
+    r = c.post("/v1/tts", content=b"{}", headers={"Content-Type": "text/plain"})
+    assert r.status_code == 403 and "application/json" in r.json()["detail"] and "Origin" in r.json()["detail"]
+    r = c.post("/v1/tts", content=b"{}", headers={**J, "Origin": "http://evil.example"})
+    assert r.json()["detail"] == "Requests from other web pages are not accepted"
+
+
+def test_the_window_api_keeps_chinese_messages(env):
+    """界面自己会翻译；/api 的消息照旧是中文原文（界面拿它当词典的键）。"""
+    app, c, calls = env
+    r = c.post("/api/tts", content=b"{}", headers=J)
+    assert r.json()["detail"] == "缺少 X-Shengfang 请求头"
