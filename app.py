@@ -1023,7 +1023,11 @@ def tts(req: TTSRequest):
 API_VERSION = 1
 API_LANGS = ("ja", "en", "zh", "ko", "fr", "es", "it")
 QWEN_NAMES = {s[0].lower(): s[0] for s in QWEN_SPEAKERS}
-AUDIO_TYPES = {"wav": "audio/wav", "flac": "audio/flac", "mp3": "audio/mpeg", "ogg": "audio/ogg", "opus": "audio/ogg"}
+# OpenAI 的音色名（很多软件只让你从这几个里选）。存一个同名角色就能换成你自己的声音。
+OPENAI_VOICES = {**{n: "Ryan" for n in ("alloy", "echo", "fable", "onyx", "ash", "verse", "ballad", "cedar")},
+                 **{n: "Serena" for n in ("nova", "shimmer", "coral", "sage", "marin")}}
+AUDIO_TYPES = {"wav": "audio/wav", "flac": "audio/flac", "mp3": "audio/mpeg", "ogg": "audio/ogg", "opus": "audio/ogg",
+               "pcm": "audio/pcm"}
 
 
 def app_version() -> str:
@@ -1044,8 +1048,34 @@ class SpeakRequest(BaseModel):
     format: str = Field("wav", max_length=8)            # wav / flac / mp3 / ogg / opus
 
 
+LATIN_HINTS = {
+    "es": set("el la los las de que y en un una es por para con no se lo como más pero su al del ¿ ¡ qué cómo está".split()),
+    "fr": set("le la les de des et en un une est pour pas que qui dans sur avec ce cette je vous nous c'est".split()),
+    "it": set("il lo la gli le di che e un una è per non con sono del della questo come ma".split()),
+    "en": set("the and is are of to in that it for you with on this be have not".split()),
+}
+
+
+def guess_latin(text: str) -> str:
+    """拉丁字母的文字：靠特殊字母和常用词分出西、法、意、英。OpenAI 格式的请求不带语言，
+    不分的话西语、法语、意大利语全会被当成英语念。"""
+    t = text.lower()
+    if any(ch in t for ch in "ñ¿¡"):
+        return "es"
+    words = re.findall(r"[a-zàâçéèêëîïôûùüÿœæáíóúñ']+|[¿¡]", t)
+    score = {k: sum(w in v for w in words) for k, v in LATIN_HINTS.items()}
+    score["fr"] += sum(ch in t for ch in "çœêâûî") * 2
+    score["it"] += t.count("è") + t.count("ò") + t.count("ì")
+    best = max(score, key=score.get)
+    return best if score[best] else "en"
+
+
 def api_lang(lang: str, text: str) -> str:
-    code = (lang or "").strip().lower().replace("_", "-").split("-")[0] or guess_lang(text)
+    code = (lang or "").strip().lower().replace("_", "-").split("-")[0]
+    if not code:
+        code = guess_lang(text)
+        if code == "en":
+            code = guess_latin(text)
     if code not in API_LANGS:
         raise HTTPException(400, f"不支持的语言：{lang or code}（可用：{'、'.join(API_LANGS)}）")
     return code
@@ -1066,6 +1096,8 @@ def api_request(text: str, code: str, voice: str) -> TTSRequest:
                           no_history=True)
     if v.lower() in QWEN_NAMES:
         return TTSRequest(text=text, lang=qwen, voice=QWEN_NAMES[v.lower()], no_history=True)
+    if v.lower() in OPENAI_VOICES:          # 只认 OpenAI 音色名的软件：给一个性别相近的预设音色
+        return TTSRequest(text=text, lang=qwen, voice=OPENAI_VOICES[v.lower()], no_history=True)
     if v.startswith("ref:") and find_clone(v):
         return TTSRequest(text=text, lang=xlang_default(code) or qwen, voice=v, no_history=True)
     if v.startswith(("cap:", "design:")) and v.split(":", 1)[1] in PRESET_BY_KEY:
@@ -1140,6 +1172,12 @@ def api_audio(path: Path, seconds, fmt: str) -> Response:
             sf.write(buf, audio, sr, format="MP3")
         elif fmt == "ogg":
             sf.write(buf, audio, sr, format="OGG", subtype="VORBIS")
+        elif fmt == "pcm":                          # OpenAI 的 pcm：无文件头、24 kHz、16 位、单声道
+            if audio.ndim > 1:
+                audio = audio.mean(axis=1)
+            if sr != 24000:
+                audio = apx.resample(audio, sr, 24000)
+            buf.write((np.clip(audio, -1, 1) * 32767).astype("<i2").tobytes())
         else:                                       # opus：只收 8/12/16/24/48 kHz，统一成 48 kHz
             if sr != 48000:
                 audio, sr = apx.resample(audio, sr, 48000), 48000
@@ -1169,7 +1207,7 @@ class OpenAISpeech(BaseModel):
 
 @app.post("/v1/audio/speech", tags=["speech"])
 def api_openai_speech(req: OpenAISpeech):
-    fmt = "wav" if req.response_format.lower() == "pcm" else req.response_format
+    fmt = req.response_format.lower()
     sp = SpeakRequest(text=req.input, lang=req.language, voice=req.voice, style=req.instructions,
                       speed=min(2.0, max(0.5, req.speed)) if req.speed != 1.0 else None, format=fmt)
     r = api_speak(sp)
@@ -3862,13 +3900,18 @@ class LibrarySettings(BaseModel):
     cast: dict | None = None
     takes: int | None = Field(None, ge=1, le=5)
     add_languages: list[str] = []
-    rename: str = Field("", max_length=80)
+    title: str = Field("", max_length=80)       # 显示的名字；路径里的 {name} 不变
 
 
 def api_library_settings(name: str, req: LibrarySettings):
-    """配角色、改每句版本数、加语言、改名，一次说清要改的那几项。"""
-    load_script(name)                       # 不存在就 404
-    return put_script(ScriptMeta(file=name, name=req.rename, cast=req.cast, takes=req.takes,
+    """配角色、改每句版本数、加语言、改显示名，一次说清要改的那几项。
+    窗口里只能从下拉框选剧本里的角色；接口调用方可能拼错名字，所以不认识的角色直接报错，不悄悄跳过。"""
+    lib = load_script(name)                 # 不存在就 404
+    unknown = [sp for sp in (req.cast or {}) if sp not in (lib.get("cast") or {})]
+    if unknown:
+        raise HTTPException(400, f"台词库里没有这些角色：{'、'.join(unknown[:10])}。"
+                                 f"现有角色：{'、'.join(list(lib.get('cast') or {})[:20])}")
+    return put_script(ScriptMeta(file=name, name=req.title, cast=req.cast, takes=req.takes,
                                  add_languages=req.add_languages))
 
 

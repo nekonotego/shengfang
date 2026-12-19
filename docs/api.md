@@ -25,11 +25,11 @@ Say one line and get the audio back.
 | Field | Meaning |
 |---|---|
 | `text` | What to say, up to 5000 characters. Japanese may contain Irodori tags such as `[soft giggle]`. |
-| `lang` | `ja`, `en`, `zh`, `ko`, `fr`, `es` or `it`. Region codes like `zh-CN` work. Empty: guessed from the text. |
+| `lang` | `ja`, `en`, `zh`, `ko`, `fr`, `es` or `it`. Region codes like `zh-CN` work. Empty: guessed from the text (Spanish, French and Italian are told apart from English by their letters and common words; for short or mixed text, say it explicitly). |
 | `voice` | A character's name or id (recommended). Also: a Qwen3-TTS preset (`Ryan`), a cloned voice (`ref:…`) or a voice description (`cap:…`). `GET /v1/voices` lists them all. |
 | `style` | Optional delivery note, e.g. `"whispering, scared"`. |
 | `speed`, `seed` | Optional, for voices that aren't characters (a character keeps its own). |
-| `format` | `wav` (default), `flac`, `mp3`, `ogg` or `opus`. |
+| `format` | `wav` (default), `flac`, `mp3`, `ogg`, `opus`, or `pcm` (raw 16-bit mono at 24 kHz, no header). |
 
 The header `X-Shengfang-Seconds` gives the length. Nothing goes into Shengfang's history, and the file is deleted once sent.
 
@@ -46,7 +46,9 @@ curl -s -X POST http://127.0.0.1:7860/v1/tts -H "Content-Type: application/json"
 
 ### `POST /v1/audio/speech`
 
-The same thing in OpenAI's format, so software that already supports OpenAI text-to-speech works by changing its base URL to `http://127.0.0.1:7860/v1`. Fields: `input`, `voice`, `response_format` (default `mp3`; `wav`, `flac`, `opus` also work), `speed`, `instructions` (used as the delivery note). `model` is ignored. One addition: `language`, if you don't want it guessed from the text.
+The same thing in OpenAI's format, so software that already supports OpenAI text-to-speech works by changing its base URL to `http://127.0.0.1:7860/v1`. Fields: `input`, `voice`, `response_format` (default `mp3`; `wav`, `flac`, `opus` and `pcm` also work, `pcm` as 24 kHz 16-bit like OpenAI's), `speed`, `instructions` (used as the delivery note). `model` is ignored. One addition: `language`, if you don't want it guessed from the text.
+
+Programs that only offer OpenAI's voice names work too: `alloy`, `echo`, `fable`, `onyx`, `ash` and similar get the Qwen3-TTS preset `Ryan`, and `nova`, `shimmer`, `coral`, `sage` get `Serena`. To use your own voice instead, save a character under that name (for example `alloy`); a character always wins.
 
 ### `GET /v1/voices`
 
@@ -74,7 +76,7 @@ The same workflow as the Line library page, for scripts and pipelines. `{name}` 
 | `GET /v1/libraries` | All libraries with their counts. |
 | `GET /v1/libraries/{name}` | One library: lines, languages, cast, and every take with its status and listening-check result. |
 | `POST /v1/libraries/{name}/import` | The request body is the script file itself (CSV, TSV, Yarn Spinner strings, plain text). Headers: `Content-Type` such as `text/csv`; `X-Filename` (its name, used to tell the format); `X-Lang` (the engine for a new library's original language, e.g. `ja-irodori`); `X-Text-Lang` (if the file is a translation, its language). Re-importing an edited script only marks the changed lines for redoing. |
-| `POST /v1/libraries/{name}/settings` | Any of: `cast` (who speaks with which voice), `takes` (takes per line, 1–5), `add_languages` (e.g. `["en","zh"]`), `rename`. |
+| `POST /v1/libraries/{name}/settings` | Any of: `cast` (who speaks with which voice; names must match the speakers in the script, otherwise `400` lists the right ones), `takes` (takes per line, 1–5), `add_languages` (e.g. `["en","zh"]`), `title` (the display name; `{name}` in the paths stays the same). |
 | `POST /v1/libraries/{name}/identity` | `{"speaker": "Anna"}`: make the identity clip that keeps a character's voice the same across languages. |
 | `POST /v1/libraries/{name}/generate` | Start generating. Optional: `ids` (only these lines), `langs`, `more` (extra takes for `ids`). Returns at once. |
 | `GET /v1/libraries/{name}/job` | Progress of the running job. |
