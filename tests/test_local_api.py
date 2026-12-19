@@ -282,3 +282,48 @@ def test_csv_import_from_a_web_page_is_refused(env):
     r = c.post("/v1/libraries/x/import", content=b"id,speaker,text\n1,A,hi\n",
                headers={"Content-Type": "text/csv", "Origin": "http://evil.example"})
     assert r.status_code == 403
+
+
+# ---------------------------------------------------------------- 敌性评审后补的（2026-12-20）
+
+@pytest.mark.parametrize("text, code", [
+    ("¿Dónde está la estación?", "es"), ("Sistemas en línea. Puedo ayudar con eso", "es"),
+    ("Bonjour, je suis prêt. C'est parti", "fr"), ("Ciao, sono pronto. Che cosa facciamo", "it"),
+    ("Systems online. How can I help you", "en"), ("OK", "en")])
+def test_latin_languages_are_told_apart(env, text, code):
+    """OpenAI 格式不带语言：以前西、法、意全被当英语念。"""
+    app, c, calls = env
+    assert app.api_lang("", text) == code
+
+
+def test_openai_voice_names_work_and_a_character_overrides_them(env):
+    app, c, calls = env
+    r = c.post("/v1/audio/speech", content=json.dumps({"input": "hi", "voice": "alloy", "response_format": "wav"}),
+               headers=J)
+    assert r.status_code == 200 and calls[-1].voice == "Ryan"
+    post(c, {"text": "hi", "lang": "en", "voice": "nova"})
+    assert calls[-1].voice == "Serena"
+    app.save_characters(app.load_characters() + [{"id": "c2", "name": "alloy", "lang": "en-qwen", "voice": "Aiden", "seed": 3}])
+    app._cache.clear() if hasattr(app, "_cache") else None
+    post(c, {"text": "hi", "lang": "en", "voice": "alloy"})
+    assert calls[-1].character == "c2"
+
+
+def test_pcm_is_raw_24khz_16bit(env):
+    """以前回的是带文件头的 wav，采样率也不一定是 24 kHz：照 OpenAI 的 pcm 读就是噪音或变调。"""
+    app, c, calls = env
+    r = c.post("/v1/audio/speech", content=json.dumps({"input": "hi", "voice": "ryan", "response_format": "pcm"}),
+               headers=J)
+    assert r.status_code == 200 and r.content[:4] != b"RIFF"
+    assert len(r.content) == 2 * 2400          # 假音频：0.1 秒 24 kHz → 2400 个 16 位样本
+
+
+def test_settings_refuse_unknown_speakers_and_title_keeps_the_path(env):
+    app, c, calls = env
+    c.post("/v1/libraries/demo/import", content="id,speaker,text\nl1,Anna,hi\n".encode(),
+           headers={"Content-Type": "text/csv", "X-Filename": "demo.csv", "X-Lang": "ja-qwen"})
+    r = c.post("/v1/libraries/demo/settings", content=json.dumps({"cast": {"Ana": {"voice": "Ryan"}}}), headers=J)
+    assert r.status_code == 400 and "Ana" in r.json()["detail"] and "Anna" in r.json()["detail"]
+    r = c.post("/v1/libraries/demo/settings", content=json.dumps({"title": "Chapter 1"}), headers=J)
+    assert r.status_code == 200
+    assert c.get("/v1/libraries/demo").json()["name"] == "Chapter 1"
