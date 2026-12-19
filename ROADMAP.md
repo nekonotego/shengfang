@@ -19,10 +19,8 @@ open an issue first so two people don't build the same thing.
 
 ## Next
 
-- **A local HTTP API, documented.** The app already talks to its engines over HTTP on
-  `127.0.0.1`; documenting a stable subset (generate a line, export a library) would let other
-  tools and scripts drive Shengfang. An OpenAI-compatible `/v1/audio/speech` endpoint is a
-  likely first step.
+- **More of the local API.** `POST /v1/tts` exists ([docs/api.md](docs/api.md)). Next: an
+  OpenAI-compatible `/v1/audio/speech`, and calls to generate or export a whole line library.
 - **Dub from a subtitle file.** Import an `.srt` or `.vtt`, generate each cue in a chosen voice,
   and fit it to the cue's timing. Today the timeline does this by hand.
 - **Installer tested end to end.** Install, first launch, engine setup and uninstall on a clean

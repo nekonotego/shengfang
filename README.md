@@ -470,6 +470,14 @@ that only its own page sends. The engine processes behind it accept work only fr
 with a per-machine token kept in `.worker_token`. `attack_test.py` checks all of this, along with
 path traversal and malformed input — run it after changing anything that handles requests.
 
+## Use it from other programs
+
+While Shengfang is open, other programs on the same PC can get speech from it with one HTTP
+request: `POST http://127.0.0.1:7860/v1/tts` with `{"text", "lang", "voice"}` returns a WAV.
+`voice` is the name of a character you saved; in languages other than its own, the same voice is
+read by Qwen3-TTS. Web pages can't call it. Details and a voice-assistant example are in
+[docs/api.md](docs/api.md).
+
 ## Contributing
 
 Shengfang is a one-person project so far, and help is welcome in English, Chinese or Japanese.
