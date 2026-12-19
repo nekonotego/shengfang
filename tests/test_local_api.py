@@ -149,3 +149,30 @@ def test_voices_lists_characters_and_presets(env):
     d = c.get("/v1/voices").json()
     assert d["characters"] == [{"name": "Ultron", "id": "c1", "lang": "ja"}]
     assert "Ryan" in d["presets"] and "es" in d["langs"]
+
+
+def test_runaway_audio_is_dropped(env, monkeypatch):
+    """实测：一句 40 个字母的西语，Qwen3 偶尔会出 29 秒。没有固定种子时重来一次，还不行就报错。"""
+    app, c, calls = env
+    lengths = iter([29.1, 3.0])
+
+    def gen(req):
+        calls.append(req)
+        name = "%d.wav" % len(calls)
+        sf.write(str(app.OUT / name), np.zeros(2400, dtype="float32"), 24000)
+        return {"file": name, "duration": next(lengths)}
+
+    monkeypatch.setattr(app, "generate_one", gen)
+    text = "Sistemas en línea. ¿En qué puedo ayudar?"
+    assert post(c, {"text": text, "lang": "es", "voice": "ryan"}).status_code == 200
+    assert len(calls) == 2 and not any(app.OUT.glob("*.wav"))
+    lengths = iter([29.1])
+    r = post(c, {"text": text, "lang": "es", "voice": "ultron"})      # 角色：种子固定，不重来
+    assert r.status_code == 502 and not any(app.OUT.glob("*.wav"))
+
+
+def test_normal_lengths_pass(env):
+    app, c, calls = env
+    assert not app.api_runaway("Sistemas en línea. ¿En qué puedo ayudar?", 6.6)
+    assert not app.api_runaway("系统已就绪，有什么可以帮你？", 4.0)
+    assert app.api_runaway("系统已就绪。", 15.0)

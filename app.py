@@ -1057,6 +1057,13 @@ def api_request(text: str, code: str, voice: str) -> TTSRequest:
                         + (f"现有角色：{'、'.join(names)}" if names else "先在声坊里把喜欢的声音存成角色。"))
 
 
+def api_runaway(text: str, seconds: float) -> bool:
+    """按字数估个正常时长（中日韩约每秒 5 字，其他约每秒 12 个字母），超出两倍半再加 3 秒就算跑飞。"""
+    cjk = len(re.findall(r"[\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af]", text))
+    expected = cjk / 5 + (len(text) - cjk) / 12
+    return float(seconds or 0) > 3 + 2.5 * expected
+
+
 @app.post("/v1/tts")
 def api_tts(req: SpeakRequest):
     """本机程序用：返回 wav。引擎没加载好时回 503 和 Retry-After，同时在后台把它拉起来，
@@ -1079,6 +1086,15 @@ def api_tts(req: SpeakRequest):
                             status_code=503, headers={"Retry-After": "60"})
     with busy("本机程序在合成语音"):
         item = generate_one(tts_req)
+        if api_runaway(text, item["duration"]):
+            # 偶尔模型停不下来（实测一句 40 个字母的西语出了 29 秒）。助手放出来就是半分钟的胡话。
+            (OUT / item["file"]).unlink(missing_ok=True)
+            if tts_req.seed is not None:          # 角色的种子是固定的：重来还是一样，让调用方换别的声音
+                raise HTTPException(502, f"这句生成出了 {item['duration']} 秒，明显太长，已丢弃")
+            item = generate_one(tts_req)
+            if api_runaway(text, item["duration"]):
+                (OUT / item["file"]).unlink(missing_ok=True)
+                raise HTTPException(502, f"这句生成出了 {item['duration']} 秒，明显太长，已丢弃")
     path = OUT / item["file"]
     # 不进历史，发完就删：助手一天说几百句，留着只会把 outputs 塞满
     return FileResponse(path, media_type="audio/wav", headers={"X-Shengfang-Seconds": str(item["duration"])},
