@@ -1,0 +1,113 @@
+{
+ "version": "0.3.3",
+ "lines": [
+  {
+   "speaker": "ミオ",
+   "note": "happy",
+   "langs": {
+    "ja": {
+     "text": "ふふ[soft giggle]、やっと来たね。待ちくたびれちゃった。",
+     "file": "s_01_ja.mp3"
+    },
+    "en": {
+     "text": "Heh, there you are. I was getting tired of waiting.",
+     "file": "s_01_en.mp3"
+    },
+    "zh": {
+     "text": "你总算来了。我都等累了。",
+     "file": "s_01_zh.mp3"
+    }
+   }
+  },
+  {
+   "speaker": "レン",
+   "note": "shouting",
+   "langs": {
+    "ja": {
+     "text": "おい、待てって！一人で行くなよ！",
+     "file": "s_02_ja.mp3"
+    },
+    "en": {
+     "text": "Hey, wait up! Don't go in there alone!",
+     "file": "s_02_en.mp3"
+    },
+    "zh": {
+     "text": "喂，等等！别一个人进去！",
+     "file": "s_02_zh.mp3"
+    }
+   }
+  },
+  {
+   "speaker": "ミオ",
+   "note": "whispering",
+   "langs": {
+    "ja": {
+     "text": "ここだけの話だよ。誰にも言わないでね。",
+     "file": "s_03_ja.mp3"
+    },
+    "en": {
+     "text": "This stays between us. Don't tell anyone, okay?",
+     "file": "s_03_en.mp3"
+    },
+    "zh": {
+     "text": "这件事只有你知道，别告诉任何人哦。",
+     "file": "s_03_zh.mp3"
+    }
+   }
+  },
+  {
+   "speaker": "レン",
+   "note": "angry",
+   "langs": {
+    "ja": {
+     "text": "ふざけるな！これ以上は許さないぞ！",
+     "file": "s_04_ja.mp3"
+    },
+    "en": {
+     "text": "Enough! I won't let you go any further!",
+     "file": "s_04_en.mp3"
+    },
+    "zh": {
+     "text": "够了！我不会再让你胡来了！",
+     "file": "s_04_zh.mp3"
+    }
+   }
+  },
+  {
+   "speaker": "ミオ",
+   "note": "sighing",
+   "langs": {
+    "ja": {
+     "text": "[sigh]……じゃあ、また明日ね。",
+     "file": "s_05_ja.mp3"
+    },
+    "en": {
+     "text": "Well... see you tomorrow, then.",
+     "file": "s_05_en.mp3"
+    },
+    "zh": {
+     "text": "唉……那就明天见吧。",
+     "file": "s_05_zh.mp3"
+    }
+   }
+  },
+  {
+   "speaker": "ナレーション",
+   "note": "",
+   "langs": {
+    "ja": {
+     "text": "その夜、港町には冷たい雨が降っていた。",
+     "file": "s_06_ja.mp3"
+    },
+    "en": {
+     "text": "That night, a cold rain fell over the harbor town.",
+     "file": "s_06_en.mp3"
+    },
+    "zh": {
+     "text": "那天夜里，港口小镇下着冷冷的雨。",
+     "file": "s_06_zh.mp3"
+    }
+   }
+  }
+ ]
+}

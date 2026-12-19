@@ -2,7 +2,9 @@
 
 [English](README.md) · [中文](README.zh-CN.md) · [日本語](README.ja.md)
 
-**[下载 Windows 版](https://github.com/nekonotego/shengfang/releases/latest)** · [参与开发](CONTRIBUTING.md) · [路线图](ROADMAP.md)
+**[试听样例](https://nekonotego.github.io/shengfang/)** · **[下载 Windows 版](https://github.com/nekonotego/shengfang/releases/latest)** · [参与开发](CONTRIBUTING.md) · [路线图](ROADMAP.md)
+
+https://github.com/user-attachments/assets/859c7307-3a40-4efe-8aa5-1f0fb283cf99
 
 **声坊是本地配音工作台，专为台词多、角色多的项目设计。**日语和中文各有一个专门的引擎，
 英语、韩语、法语、西班牙语、意大利语由 Qwen3-TTS 负责，全在你自己的显卡上生成，听起来像真人在说话。

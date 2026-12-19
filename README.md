@@ -10,9 +10,13 @@ you make.
 [![License: MIT](https://img.shields.io/github/license/nekonotego/shengfang)](LICENSE)
 ![Windows 10/11](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D4)
 
-**[Download for Windows](https://github.com/nekonotego/shengfang/releases/latest)** ·
+**[Download for Windows](https://github.com/nekonotego/shengfang/releases/latest)** · **[Listen to samples](https://nekonotego.github.io/shengfang/)** ·
 [Contributing](CONTRIBUTING.md) · [Roadmap](ROADMAP.md) ·
 [中文](README.zh-CN.md) · [日本語](README.ja.md)
+
+https://github.com/user-attachments/assets/859c7307-3a40-4efe-8aa5-1f0fb283cf99
+
+*Unedited output from 0.3.3 on a laptop RTX 5060: the same characters in Japanese, English and Chinese. With sound; more on the [listening page](https://nekonotego.github.io/shengfang/).*
 
 Japanese and Chinese each get a dedicated engine (Irodori-TTS, with laughs and sighs, and
 CosyVoice 3); English, Korean, French, Spanish and Italian use Qwen3-TTS. It was built for game

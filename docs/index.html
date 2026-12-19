@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>声坊 Shengfang · Listen</title>
+<meta name="description" content="Samples from Shengfang, a free, offline voice-acting studio for games: the same characters in Japanese, English and Chinese.">
+<meta property="og:title" content="声坊 Shengfang · Listen">
+<meta property="og:description" content="Free, offline voice acting for games with a lot of lines. Commercial-use models only.">
+<meta property="og:image" content="https://raw.githubusercontent.com/nekonotego/shengfang/main/assets/social-preview.png">
+<style>
+  :root { --bg:#101218; --panel:#181b23; --line:#262a35; --fg:#f2f2ee; --dim:#a7abb6; --accent:#f2a65a; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.55 system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Noto Sans CJK JP", "Microsoft YaHei", sans-serif; }
+  main { max-width: 1080px; margin: 0 auto; padding: 48px 20px 64px; }
+  h1 { font-size: 44px; margin: 0; letter-spacing: .02em; }
+  h1 small { font-size: 22px; color: var(--dim); font-weight: 400; margin-left: 10px; }
+  .lead { color: var(--dim); max-width: 720px; margin: 10px 0 22px; }
+  .links a { display:inline-block; margin: 0 10px 10px 0; padding: 9px 16px; border-radius: 8px; border:1px solid var(--line); color: var(--fg); text-decoration:none; }
+  .links a.primary { background: var(--accent); border-color: var(--accent); color: #1a1208; font-weight: 600; }
+  .note { color: var(--dim); font-size: 14px; margin: 28px 0 14px; }
+  .line { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-bottom: 14px; }
+  .who { color: var(--accent); font-weight: 600; font-size: 14px; margin-bottom: 10px; }
+  .who span { color: var(--dim); font-weight: 400; margin-left: 8px; }
+  .langs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+  .lang { min-width: 0; }
+  .lang .tag { font-size: 12px; color: var(--dim); text-transform: uppercase; letter-spacing: .06em; }
+  .lang p { margin: 4px 0 8px; min-height: 3em; }
+  audio { width: 100%; height: 36px; }
+  footer { color: var(--dim); font-size: 14px; margin-top: 36px; border-top: 1px solid var(--line); padding-top: 16px; }
+  footer a { color: var(--dim); }
+  @media (max-width: 760px) { .langs { grid-template-columns: 1fr; } h1 { font-size: 34px; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>声坊<small>Shengfang</small></h1>
+  <p class="lead">Free, offline voice acting for games and other projects with a lot of lines. Every line below came straight out of Shengfang on one laptop GPU (RTX 5060, 8 GB), with no editing. Each character keeps one voice across Japanese, English and Chinese.</p>
+  <div class="links">
+    <a class="primary" href="https://github.com/nekonotego/shengfang/releases/latest">Download for Windows</a>
+    <a href="https://github.com/nekonotego/shengfang">GitHub</a>
+    <a href="https://github.com/nekonotego/shengfang/blob/main/README.zh-CN.md">中文</a>
+    <a href="https://github.com/nekonotego/shengfang/blob/main/README.ja.md">日本語</a>
+  </div>
+  <video src="demo.mp4" poster="demo-poster.jpg" controls preload="none" style="width:100%;max-width:960px;border-radius:12px;border:1px solid var(--line);display:block;margin:8px 0 6px"></video>
+  <p class="note" id="engines">Japanese: Irodori-TTS · English: Qwen3-TTS · Chinese: CosyVoice 3. The voices are designed from text descriptions, not cloned from real people.</p>
+  <div id="lines"></div>
+  <footer>
+    Generated with Shengfang <span id="ver"></span>. All engines allow commercial use of their output; see
+    <a href="https://github.com/nekonotego/shengfang/blob/main/THIRD_PARTY.md">THIRD_PARTY.md</a>.
+    Irodori-TTS output carries an inaudible watermark.
+  </footer>
+</main>
+<script>
+  const NAMES = { ja: "日本語", en: "English", zh: "中文" };
+  const SPEAKERS = { "ミオ": "Mio", "レン": "Ren", "ナレーション": "Narrator" };
+  fetch("samples/samples.json").then(r => r.json()).then(data => {
+    document.getElementById("ver").textContent = data.version || "";
+    const box = document.getElementById("lines");
+    for (const line of data.lines) {
+      const div = document.createElement("div");
+      div.className = "line";
+      const who = document.createElement("div");
+      who.className = "who";
+      who.textContent = SPEAKERS[line.speaker] || line.speaker;
+      if (line.note) { const s = document.createElement("span"); s.textContent = line.note; who.appendChild(s); }
+      div.appendChild(who);
+      const grid = document.createElement("div");
+      grid.className = "langs";
+      for (const lang of ["ja", "en", "zh"]) {
+        const item = line.langs[lang];
+        if (!item) continue;
+        const cell = document.createElement("div");
+        cell.className = "lang";
+        const tag = document.createElement("div"); tag.className = "tag"; tag.textContent = NAMES[lang];
+        const p = document.createElement("p"); p.textContent = item.text;
+        const a = document.createElement("audio"); a.controls = true; a.preload = "none"; a.src = "samples/" + item.file;
+        cell.append(tag, p, a);
+        grid.appendChild(cell);
+      }
+      div.appendChild(grid);
+      box.appendChild(div);
+    }
+  });
+</script>
+</body>
+</html>
