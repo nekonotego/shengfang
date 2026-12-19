@@ -2,7 +2,9 @@
 
 [English](README.md) · [中文](README.zh-CN.md) · [日本語](README.ja.md)
 
-**[Windows 版をダウンロード](https://github.com/nekonotego/shengfang/releases/latest)** · [開発に参加する](CONTRIBUTING.md) · [ロードマップ](ROADMAP.md)
+**[サンプルを聴く](https://nekonotego.github.io/shengfang/)** · **[Windows 版をダウンロード](https://github.com/nekonotego/shengfang/releases/latest)** · [開発に参加する](CONTRIBUTING.md) · [ロードマップ](ROADMAP.md)
+
+https://github.com/user-attachments/assets/859c7307-3a40-4efe-8aa5-1f0fb283cf99
 
 **声坊（Shengfang）は、セリフの多い作品のためのローカル音声収録ツールです。**日本語と中国語には
 それぞれ専用のエンジン、英語・韓国語・フランス語・スペイン語・イタリア語には Qwen3-TTS を使い、自分の GPU で
