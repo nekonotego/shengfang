@@ -12,7 +12,6 @@ uv 会自己下载一份 Python。
 """
 import os
 import queue
-import socket
 import subprocess
 import sys
 import threading
@@ -28,9 +27,15 @@ VENV = HERE / ".venv"
 PY = VENV / "Scripts" / "python.exe"
 PYW = VENV / "Scripts" / "pythonw.exe"
 MODELS = HERE / "models"
+# 模型文件和它的 SHA-256。下载完要核对：模型是会被 onnxruntime 直接加载执行的东西，
+# 只靠 HTTPS 就等于「谁把这个地址换掉了我也不知道」。
+# 这两个值是在开发机上对 2026-11-20 下载到的那两份文件算出来的（上游没有公布校验和）。
+# 上游要是重新发布了同名文件，这里也要跟着更新，否则新下载的会被当成不对而删掉。
 KOKORO = {
-    "kokoro-v1.0.onnx": "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx",
-    "voices-v1.0.bin": "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin",
+    "kokoro-v1.0.onnx": ("https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx",
+                         "7d5df8ecf7d4b1878015a32686053fd0eebe2bc377234608764cc0ef3636a6c5"),
+    "voices-v1.0.bin": ("https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin",
+                        "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d"),
 }
 PORTS = range(7860, 7880)
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0      # 子进程也不许弹控制台
@@ -148,10 +153,19 @@ def ensure_window_lib(uv, say):
         say("窗口组件装不上，等会儿会改用浏览器打开，不影响使用。")
 
 
+def sha256(path, chunk=1 << 20):
+    import hashlib
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(chunk), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
 def ensure_models(say):
     MODELS.mkdir(exist_ok=True)
     (HERE / "outputs").mkdir(exist_ok=True)
-    for name, url in KOKORO.items():
+    for name, (url, want) in KOKORO.items():
         dest = MODELS / name
         if dest.exists() and dest.stat().st_size > 0:
             continue
@@ -172,6 +186,11 @@ def ensure_models(say):
                         last = time.time()
                         say("  %.0f MB%s" % (done / 1e6, " / %.0f MB" % (total / 1e6) if total else ""),
                             replace=True)
+            got = sha256(part)
+            if got != want:
+                part.unlink(missing_ok=True)
+                say("  %s 的校验和对不上（%s…），已删除。Kokoro 快速预览将不可用。" % (name, got[:16]))
+                continue
             part.replace(dest)
         except Exception as e:
             part.unlink(missing_ok=True)
@@ -179,10 +198,14 @@ def ensure_models(say):
             say("  下载失败（%s），跳过。Kokoro 快速预览将不可用。" % type(e).__name__)
 
 
-def port_alive(port):
-    with socket.socket() as s:
-        s.settimeout(0.4)
-        return s.connect_ex(("127.0.0.1", port)) == 0
+def app_alive(port):
+    """这个端口上的是不是界面本身。以前只看「端口上有人应答」，而上一轮留下的引擎
+    进程也占着这个区间里的端口，于是主程序其实没起来也会被当成启动成功。"""
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:%d/api/busy" % port, timeout=1.5) as r:
+            return b'"busy"' in r.read(200)
+    except Exception:
+        return False
 
 
 def launch_app(say):
@@ -197,7 +220,7 @@ def launch_app(say):
     while time.time() < end:
         if proc.poll() is not None:
             raise RuntimeError("主程序启动后立刻退出了。详情见 app_log.txt。")
-        if any(port_alive(p) for p in PORTS):
+        if any(app_alive(p) for p in PORTS):
             say("启动成功。")
             return
         time.sleep(0.5)

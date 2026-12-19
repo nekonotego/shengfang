@@ -11,6 +11,7 @@
 import atexit
 import base64
 import csv
+import functools
 import io
 import json
 import math
@@ -22,6 +23,7 @@ import socket
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -51,6 +53,8 @@ CHARACTERS = ROOT / "characters.json"
 PRESETS = ROOT / "presets.json"
 REFS = ROOT / "refs"
 MAX_REF_SECONDS = 30        # 官方说合计约 30 秒就能拿到大部分相似度收益
+MAX_VIDEO_BYTES = 8 * 1024 ** 3      # 上传的视频：再大就不是配音素材了，别把硬盘写满
+MAX_CLONE_BYTES = 120 * 1024 * 1024  # 一次克隆收下的录音合计上限（单个 60 MB）
 KANA = re.compile(r"^[ぁ-ゖァ-ヺー]+$")
 MAX_CHARS = 5000
 
@@ -167,7 +171,9 @@ LANGS = {
 }
 
 app = FastAPI(title="声坊")
-_lock = threading.Lock()
+# 可重入：_make_fixed_clone 自己要锁住克隆清单的读—改—写，而「定声」那条路
+# 进来时已经拿着这把锁在改角色了。普通的 Lock 在那里会死锁。
+_lock = threading.RLock()
 
 
 # ---------- 来源校验 ----------
@@ -274,11 +280,21 @@ def read_json_list(path: Path) -> list:
     return data
 
 
+def dump_json(data) -> str:
+    """写进文件之前先编码。allow_nan=False 是关键：默认会把 NaN、Infinity 原样写进去，
+    那不是合法的 JSON——Python 还读得回来，但接口再也回不出去（JSONResponse 编不动，
+    每次请求都 500），等于把这份数据永久锁死。宁可当场拒绝这一次保存。"""
+    try:
+        return json.dumps(data, ensure_ascii=False, indent=1, allow_nan=False)
+    except ValueError:
+        raise HTTPException(400, "数据里有 NaN 或无穷大，存不了")
+
+
 def write_json(path: Path, data) -> None:
     """先写临时文件再整体替换：中途崩溃也只会留下旧文件，不会留下半个新文件。"""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    tmp.write_text(dump_json(data), encoding="utf-8")
     for attempt in range(5):
         try:
             os.replace(tmp, path)
@@ -287,6 +303,33 @@ def write_json(path: Path, data) -> None:
             if attempt == 4:
                 raise
             time.sleep(0.2)
+
+
+# annotate 一次要把克隆音色和角色清单各查几百遍（每个角色 × 每种语言好几次），
+# 每查一次都在重新读、重新解析一个 json 文件；台词库列表还要对每个库各来一轮。
+# 这个范围内两份清单各读一次就够。只有读的路径进来，写的路径照旧直接读文件。
+_reads = threading.local()
+
+
+class cached_reads:
+    def __enter__(self):
+        self.prev = getattr(_reads, "cache", None)
+        if self.prev is None:
+            _reads.cache = {}
+        return self
+
+    def __exit__(self, *exc):
+        _reads.cache = self.prev
+        return False
+
+
+def _cached(key: str, read):
+    c = getattr(_reads, "cache", None)
+    if c is None:
+        return read()
+    if key not in c:
+        c[key] = read()
+    return c[key]
 
 
 def load_history() -> list:
@@ -355,7 +398,7 @@ def kokoro_voice(voice: str):
 
 def load_clones() -> list:
     """克隆音色：[{"id","name","engine","file","ref_text"}, ...]"""
-    return read_json_list(CLONES)
+    return _cached("clones", lambda: read_json_list(CLONES))
 
 
 def save_clones(items: list) -> None:
@@ -500,6 +543,23 @@ class busy:
             if _busy["n"] == 0:
                 _busy["what"] = ""
         return False
+
+
+def busy_route(what: str):
+    """把一个接口整个算作「忙」。关窗确认靠 /api/busy，没标上的长活（生成身份音频、
+    导出整个台词库、重做角色的台词）在关窗时不会拦一下，正在跑的东西会跟着没掉。"""
+    def deco(fn):
+        @functools.wraps(fn)
+        def inner(*a, **kw):
+            with busy(what):
+                return fn(*a, **kw)
+        return inner
+    return deco
+
+
+def busy_what() -> str:
+    with _busy_lock:
+        return _busy["what"] if _busy["n"] else ""
 
 
 @app.get("/api/busy")
@@ -735,7 +795,7 @@ def _cmdline(pid: int) -> str:
     try:
         r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
                             f"(Get-CimInstance Win32_Process -Filter 'ProcessId={int(pid)}').CommandLine"],
-                           capture_output=True, text=True, timeout=20, creationflags=NO_WINDOW)
+                           capture_output=True, text=True, timeout=5, creationflags=NO_WINDOW)
         return (r.stdout or "").strip()
     except (OSError, subprocess.SubprocessError):
         return ""
@@ -807,7 +867,8 @@ class TTSRequest(BaseModel):
     cfg_caption: float = Field(3.0, ge=1.0, le=10.0)   # 仅 Irodori：越大越照着文字描述演
     pitch: float = Field(0.0, ge=-12.0, le=12.0)       # 音高微调（半音）
     no_history: bool = False                           # 剧本模式逐行生成时不写历史
-    seed: int | None = None                            # 固定它，说话人就固定
+    # 种子要落在引擎收得下的范围里：torch.manual_seed 不收负数和超大整数
+    seed: int | None = Field(None, ge=0, le=2 ** 31 - 1)   # 固定它，说话人就固定
     character: str = ""                                # 角色 id：用它就等于套用整套声线设置
     instruct: str = ""                            # Qwen3-TTS 的语气指示/声音描述，Irodori-TTS 的声音描述
     style: str = ""                               # 演法（情绪、导演备注）：Irodori 当风格描述，别的引擎接在 instruct 后面
@@ -939,7 +1000,7 @@ def tts(req: TTSRequest):
 # 所以每次生成都记下种子，听到满意的那条就存成角色，之后这个角色说什么都是同一个人。
 
 def load_characters() -> list:
-    return read_json_list(CHARACTERS)
+    return _cached("characters", lambda: read_json_list(CHARACTERS))
 
 
 def save_characters(items: list) -> None:
@@ -951,17 +1012,22 @@ def find_character(cid: str):
 
 
 class CharacterRequest(BaseModel):
-    name: str
-    lang: str
-    voice: str
-    seed: int
-    instruct: str = ""
-    speed: float = 1.0
-    cfg_speaker: float = 5.0
-    cfg_caption: float = 3.0
-    pitch: float = 0.0
-    id: str | None = None
-    note: str = ""
+    """范围要和 TTSRequest 一模一样。角色一旦指定，generate_one 是用
+    model_copy(update=...) 把它套上去的，而 model_copy 不做校验——所以这里漏掉的
+    上下界等于整条生成路径都没有上下界：pitch=99999 会让引擎抛
+    OverflowError，speed=NaN 更糟，它会被写进 characters.json，
+    之后每次 GET /api/characters 都 500（见 dump_json）。"""
+    name: str = Field(..., max_length=40)
+    lang: str = Field(..., max_length=40)
+    voice: str = Field(..., max_length=120)
+    seed: int = Field(..., ge=0, le=2 ** 31 - 1)
+    instruct: str = Field("", max_length=2000)
+    speed: float = Field(1.0, ge=0.5, le=2.0, allow_inf_nan=False)
+    cfg_speaker: float = Field(5.0, ge=1.0, le=10.0, allow_inf_nan=False)
+    cfg_caption: float = Field(3.0, ge=1.0, le=10.0, allow_inf_nan=False)
+    pitch: float = Field(0.0, ge=-12.0, le=12.0, allow_inf_nan=False)
+    id: str | None = Field(None, max_length=40)
+    note: str = Field("", max_length=500)
 
 
 @app.get("/api/characters")
@@ -1159,13 +1225,38 @@ def combine(req: CombineRequest):
     return item
 
 
+MAX_ZIP_ENTRIES = 1000
+
+
+def new_zip_file():
+    """zip 先写到临时文件，超过 32 MB 自动落盘。以前三处导出都在 BytesIO 里拼整个 zip，
+    内存里要同时放下整包、再复制一份给回应（实测 /api/zip 给 5000 条 = 166 MB）。"""
+    return tempfile.SpooledTemporaryFile(max_size=32 * 1024 * 1024)
+
+
+def zip_response(tmp, headers: dict):
+    """把临时文件里的 zip 分块送出去，送完就删。"""
+    size = tmp.tell()
+    tmp.seek(0)
+
+    def body():
+        with tmp:
+            while True:
+                chunk = tmp.read(1 << 20)
+                if not chunk:
+                    break
+                yield chunk
+    return StreamingResponse(body(), media_type="application/zip",
+                             headers={**headers, "Content-Length": str(size)})
+
+
 class ZipEntry(BaseModel):
     file: str
     name: str = ""
 
 
 class ZipRequest(BaseModel):
-    entries: list[ZipEntry]
+    entries: list[ZipEntry] = Field(..., max_length=MAX_ZIP_ENTRIES)
 
 
 @app.post("/api/zip")
@@ -1173,7 +1264,7 @@ def make_zip(req: ZipRequest):
     """把剧本的每一行打包成一个 zip 下载。"""
     if not req.entries:
         raise HTTPException(400, "没有要打包的音频")
-    buf = io.BytesIO()
+    buf = new_zip_file()
     used = set()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         for n, e in enumerate(req.entries, 1):
@@ -1188,8 +1279,7 @@ def make_zip(req: ZipRequest):
             z.write(str(path), arcname=arc)
     if not used:
         raise HTTPException(400, "这些音频都找不到了")
-    return Response(buf.getvalue(), media_type="application/zip",
-                    headers={"Content-Disposition": 'attachment; filename="shengfang-script.zip"'})
+    return zip_response(buf, {"Content-Disposition": 'attachment; filename="shengfang-script.zip"'})
 
 
 class MusicRequest(BaseModel):
@@ -1313,6 +1403,10 @@ def engine_install(name: str):
 def engine_start(name: str):
     if name not in WORKERS:
         raise HTTPException(404, "没有这个引擎")
+    # 显存里只留一个引擎，所以加载它等于把正在用的那个停掉：正在合成的那一句会断在半路。
+    doing = busy_what()
+    if doing:
+        raise HTTPException(409, f"{doing}，等它跑完再换引擎")
     st = worker_status(name)
     if not st["installed"]:
         raise HTTPException(400, st["error"])
@@ -1327,6 +1421,9 @@ def engine_stop(name: str):
         raise HTTPException(404, "没有这个引擎")
     if _job["running"]:
         raise HTTPException(409, "台词库正在生成，等它跑完再释放显存")
+    doing = busy_what()                 # 试音、身份音频、导出也在用引擎，别把它们停在半路
+    if doing:
+        raise HTTPException(409, f"{doing}，等它跑完再释放显存")
     worker_stop(name)
     return worker_status(name)
 
@@ -1373,7 +1470,7 @@ def clone_add(req: CloneRequest):
 
     item_id = uuid.uuid4().hex[:10]
     REFS.mkdir(exist_ok=True)
-    files, total = [], 0.0
+    files, total, raw_bytes = [], 0.0, 0
     for n, clip in enumerate(req.clips, 1):
         try:
             raw = base64.b64decode(clip.audio_b64, validate=True)
@@ -1381,6 +1478,10 @@ def clone_add(req: CloneRequest):
             raise HTTPException(400, f"第 {n} 个文件的数据有问题，请重新选择")
         if len(raw) > 60 * 1024 * 1024:
             raise HTTPException(400, f"第 {n} 个文件太大，请用 60 MB 以内的音频")
+        raw_bytes += len(raw)
+        if raw_bytes > MAX_CLONE_BYTES:      # 12 段 × 60 MB 会一次全躺在内存里
+            raise HTTPException(400, "这些录音合计太大，请控制在 %d MB 以内"
+                                     % (MAX_CLONE_BYTES // 1024 // 1024))
         try:
             audio, sr = sf.read(io.BytesIO(raw), dtype="float32", always_2d=True)
         except Exception:
@@ -1581,10 +1682,16 @@ async def upload_video(request: Request, name: str = "video.mp4"):
     if dest.parent != VIDEO.resolve() or dest.is_dir() or not dest.name or dest.name in (".", ".."):
         raise HTTPException(400, "这个文件名存不了，换一个")
     size = 0
-    with open(dest, "wb") as f:
-        async for chunk in request.stream():
-            f.write(chunk)
-            size += len(chunk)
+    try:
+        with open(dest, "wb") as f:
+            async for chunk in request.stream():
+                f.write(chunk)
+                size += len(chunk)
+                if size > MAX_VIDEO_BYTES:
+                    raise HTTPException(413, "视频太大，最多 %d GB" % (MAX_VIDEO_BYTES // 1024 ** 3))
+    except BaseException:                 # 超限、断线、写不动：别留下半个文件占着硬盘
+        dest.unlink(missing_ok=True)
+        raise
     if size == 0:
         dest.unlink(missing_ok=True)
         raise HTTPException(400, "收到的是个空文件")
@@ -1672,6 +1779,7 @@ class TimelineRequest(BaseModel):
 
 
 @app.post("/api/timeline/mix")
+@busy_route("正在混音")
 def timeline_mix(req: TimelineRequest):
     if not req.clips:
         raise HTTPException(400, "时间轴上还没有素材")
@@ -1768,11 +1876,11 @@ def project_file(name: str):
 
 
 class ProjectRequest(BaseModel):
-    name: str
+    name: str = Field(..., max_length=200)
     file: str | None = None      # 自动存档用：文件名固定，显示名仍然是用户起的那个
-    clips: list = []
+    clips: list = Field([], max_length=2000)
     video: str | None = None
-    duration: float | None = None
+    duration: float | None = Field(None, ge=0.0, le=7200.0, allow_inf_nan=False)
 
 
 @app.get("/api/projects")
@@ -1816,7 +1924,7 @@ def save_project(req: ProjectRequest):
     data = {"name": req.name, "clips": req.clips, "video": req.video,
             "duration": req.duration, "saved": time.strftime("%Y-%m-%d %H:%M")}
     tmp = f.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    tmp.write_text(dump_json(data), encoding="utf-8")   # clips 是前端给的原样 JSON：NaN 要挡在这里
     os.replace(tmp, f)      # 原子写：存到一半断电也不会留下半个工程
     return {"ok": True, "file": f.stem, "saved": data["saved"]}
 
@@ -2080,6 +2188,7 @@ def measure_loudness(req: TextRequest):
 
 
 @app.post("/api/post")
+@busy_route("正在做后处理")
 def post_process(req: PostRequest):
     """对一个输出做响度归一 / 淡入淡出 / 掐静音，结果存成新文件。"""
     p = out_path(req.file)
@@ -2125,7 +2234,7 @@ class ExportEntry(BaseModel):
 
 
 class ExportRequest(BaseModel):
-    entries: list[ExportEntry]
+    entries: list[ExportEntry] = Field(..., max_length=MAX_ZIP_ENTRIES)
     preset: str = "ue5"
     rate: int | None = None            # 不填就用 preset 的
     bits: int | None = None
@@ -2195,6 +2304,7 @@ def export_presets():
 
 
 @app.post("/api/export")
+@busy_route("正在导出音频")
 def export_for_engine(req: ExportRequest):
     """按游戏引擎的要求批量转换 + 统一响度 + 命名，打成一个 zip。"""
     if not req.entries:
@@ -2212,7 +2322,7 @@ def export_for_engine(req: ExportRequest):
                                               ("trim", req.trim), ("fade_in", req.fade_in),
                                               ("fade_out", req.fade_out))) or (lufs is not None and req.peak != pre["peak"])
 
-    buf = io.BytesIO()
+    buf = new_zip_file()
     used, report = set(), []
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         for n, e in enumerate(req.entries, req.start):
@@ -2282,14 +2392,13 @@ def export_for_engine(req: ExportRequest):
     if not used:
         raise HTTPException(400, "这些音频都找不到了")
     name = f"shengfang-{req.preset}{'-custom' if custom else ''}-{time.strftime('%Y%m%d-%H%M%S')}.zip"
-    return Response(buf.getvalue(), media_type="application/zip",
-                    headers={"Content-Disposition": f'attachment; filename="{name}"',
-                             # HTTP 头只能装 latin-1，报告里有中文，所以先百分号编码；
-                             # 前端用 decodeURIComponent 解回来
-                             "X-Export-Report": report_header(report)})
+    return zip_response(buf, {"Content-Disposition": f'attachment; filename="{name}"',
+                              # HTTP 头只能装 latin-1，报告里有中文，所以先百分号编码；
+                              # 前端用 decodeURIComponent 解回来
+                              "X-Export-Report": report_header(report)})
 
 
-def report_header(report: dict) -> str:
+def report_header(report) -> str:
     """HTTP 头只能装 latin-1，先百分号编码，前端 decodeURIComponent 解回来。
     太长就把列表换成条数（详情在 zip 的导出说明里）——不能截断，截在半个 %E5 上前端就解不开了。"""
     enc = lambda x: urllib.parse.quote(json.dumps(x, ensure_ascii=False), safe="")
@@ -2308,6 +2417,7 @@ class RegenRequest(BaseModel):
 
 
 @app.post("/api/regen")
+@busy_route("正在重做台词")
 def regenerate(req: RegenRequest):
     """角色的声线改过之后，把它之前生成的那些行用新设置重做一遍。"""
     ch = find_character(req.character)
@@ -2495,6 +2605,15 @@ def voice_drifts(settings) -> bool:
     return engine == "qwen" and settings.get("voice", "").split(":")[0] == "design"
 
 
+def with_cached_reads(fn):
+    @functools.wraps(fn)
+    def inner(*a, **kw):
+        with cached_reads():
+            return fn(*a, **kw)
+    return inner
+
+
+@with_cached_reads
 def annotate(lib: dict) -> dict:
     """给前端：每句按语言算好状态，外加各语言各状态的句数。
 
@@ -2548,6 +2667,7 @@ def annotate(lib: dict) -> dict:
 
 
 @app.get("/api/scripts")
+@with_cached_reads
 def list_scripts():
     SCRIPTS.mkdir(exist_ok=True)
     out = []
@@ -2773,6 +2893,10 @@ def pick_take(name: str, req: PickRequest):
             raise HTTPException(400, "没有这个版本")
         ln["pick"][L] = req.take
         if req.prune and req.take is not None:
+            for t in takes[:req.take] + takes[req.take + 1:]:
+                gone = out_path(t.get("file", ""))      # 不然这些 wav 永远留在 outputs 里
+                if gone:
+                    gone.unlink(missing_ok=True)
             ln["takes"][L] = [takes[req.take]]
             ln["pick"][L] = 0
         save_script(lib)
@@ -2863,14 +2987,14 @@ def check_script(name: str, req: CheckRequest):
     with _script_lock:
         if _job["running"]:
             raise HTTPException(409, "已经有台词库在生成了")
-        _job.update(file=lib["file"], running=True, total=0, done=0, failed=[], current="",
+        _job.update(file=lib["file"], running=True, total=len(items), done=0, failed=[], current="",
                     phase="准备中", cancel=False, started=time.strftime("%H:%M:%S"), finished=None,
                     made=[], checked=0, suspect=0, check_note="", held="")
 
     def run():
         try:
             with busy("听写校对中"):
-                _check_takes(lib["file"], items)
+                _check_takes(lib["file"], items, count_done=True)
         except Exception as e:
             _job["failed"].append({"id": "", "lang": "", "原因": f"{type(e).__name__}: {e}"})
         finally:
@@ -3124,7 +3248,7 @@ def take_suspect(take: dict, text: str) -> bool:
     return c.get("text") == check_text(text) and (c.get("score") or 0) >= subs.MISREAD
 
 
-def _check_takes(file: str, items: list) -> None:
+def _check_takes(file: str, items: list, count_done: bool = False) -> None:
     """items = [(台词 id, 语言, 文件名)]；结果记在版本上：check = {text, heard, score}。"""
     _wait_engine("align")
     _job["phase"] = "听写校对"
@@ -3149,6 +3273,8 @@ def _check_takes(file: str, items: list) -> None:
         # 声坊主程序没装，自己算只能逐字比（同音字、假名和汉字会被当成念错）
         score = r["score"] if isinstance(r.get("score"), (int, float)) else subs.check_score(check_ref(text), heard, lang)
         _job["checked"] += 1
+        if count_done:                      # 单独跑听写时，进度条的分母就是要听的条数
+            _job["done"] += 1
         _job["suspect"] += score >= subs.MISREAD
         with _script_lock:
             lib = load_script(file)
@@ -3196,6 +3322,7 @@ class ScriptExportRequest(BaseModel):
 
 
 @app.post("/api/script/{name}/export")
+@busy_route("正在导出台词库")
 def export_script(name: str, req: ScriptExportRequest):
     """只导出选定的版本，文件名就是台词 ID。没选定的、需重做的都写进报告，不悄悄漏掉。"""
     lib = annotate(load_script(name))
@@ -3219,7 +3346,7 @@ def export_script(name: str, req: ScriptExportRequest):
     align_installed = bool(req.subtitles and worker_installed("align"))
     align_ok = align_installed
     align_fail, suspect = [], []
-    buf = io.BytesIO()
+    buf = new_zip_file()
     used, skipped, rows = {}, [], []
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         for L, ln in ((L, ln) for L in langs for ln in lib["lines"]):
@@ -3333,9 +3460,8 @@ def export_script(name: str, req: ScriptExportRequest):
                 note += [nt(ul, "这些句子没对齐上，退回整句字幕："), *("  " + s for s in align_fail)]
         z.writestr(NOTE_FILE[ul], "\n".join(note))
     fname = f"shengfang-{export_name(lib['file'], 'script')}-{req.preset}.zip"
-    return Response(buf.getvalue(), media_type="application/zip",
-                    headers={"Content-Disposition": f"attachment; filename*=UTF-8''{urllib.parse.quote(fname)}",
-                             "X-Export-Report": report_header({"导出": len(used), "没导出": skipped})})
+    return zip_response(buf, {"Content-Disposition": f"attachment; filename*=UTF-8''{urllib.parse.quote(fname)}",
+                              "X-Export-Report": report_header({"导出": len(used), "没导出": skipped})})
 
 
 @app.get("/api/script/{name}/csv")
@@ -3351,17 +3477,21 @@ class FixVoiceRequest(BaseModel):
     text: str = Field("", max_length=500)   # 这条说的是什么（克隆时当参考文本）
 
 
-def _make_fixed_clone(p, name: str, engine: str, text: str, tag: str) -> dict:
-    """把一条生成结果存成克隆音色，返回克隆条目。"""
+def _make_fixed_clone(p, name: str, engine: str, text: str, tag: str, kind: str = "") -> dict:
+    """把一条生成结果存成克隆音色，返回克隆条目。
+
+    kind="identity" 是台词库的身份音频。以前只靠名字结尾认它，而名字被截到 30 字，
+    角色名一长后缀就没了，换掉的旧身份音频再也清不掉。"""
     REFS.mkdir(exist_ok=True)
     ref_name = f"fixed-{tag}-{uuid.uuid4().hex[:6]}.wav"
     shutil.copyfile(p, REFS / ref_name)
-    clones = load_clones()
     clone = {"id": uuid.uuid4().hex[:10], "name": f"{name}（定声）"[:30], "engine": engine,
-             "files": [ref_name], "ref_text": text.strip(),
+             "files": [ref_name], "ref_text": text.strip(), "kind": kind,
              "seconds": round(sf.info(str(p)).duration, 1), "created": time.strftime("%Y-%m-%d %H:%M")}
-    clones.insert(0, clone)
-    save_clones(clones)
+    with _lock:                 # 读—改—写：不上锁会和 /api/clone 的增删互相覆盖
+        clones = load_clones()
+        clones.insert(0, clone)
+        save_clones(clones)
     return clone
 
 
@@ -3375,6 +3505,7 @@ def _check_fix_source(p, engine):
 
 
 @app.post("/api/characters/{cid}/fix-voice")
+@busy_route("正在定声")
 def fix_voice(cid: str, req: FixVoiceRequest):
     """定声：用一条满意的生成结果做这个角色的参考音频，角色改为克隆。
     之后「谁在说」由这段音频决定，换种子只换说法，所以能放心出多个版本。"""
@@ -3423,6 +3554,7 @@ def _identity_in_use(cid: str) -> bool:
 
 
 @app.post("/api/script/{name}/identity")
+@busy_route("正在生成身份音频")
 def make_identity(name: str, req: IdentityRequest):
     """生成角色的身份音频（v0.3）：用原文的设置念一段身份句，存成克隆音色。
     其他语言都克隆这一段，所以几种语言是同一个人。原文本来就是克隆音色的，直接用它。"""
@@ -3458,7 +3590,8 @@ def make_identity(name: str, req: IdentityRequest):
     p = out_path(item["file"])
     _check_fix_source(p, engine)
     entry = lib["cast"][req.speaker]
-    clone = _make_fixed_clone(p, f"{req.speaker or '旁白'}·身份", engine, text, entry.get("code") or "id")
+    clone = _make_fixed_clone(p, f"{req.speaker or '旁白'}·身份", engine, text,
+                              entry.get("code") or "id", kind="identity")
     with _script_lock:
         cur = load_script(name)
         old = cur["cast"][req.speaker].get("identity")
@@ -3468,7 +3601,8 @@ def make_identity(name: str, req: IdentityRequest):
     if old and old != clone["id"] and not _identity_in_use(old):
         # 换掉的旧身份音频是声坊自己做的、而且别的台词库（比如另存为的副本）没在用，才一起删掉
         oc = find_clone("ref:" + old)
-        if oc and oc.get("name", "").endswith("·身份（定声）"):
+        if oc and (oc.get("kind") == "identity"            # 老条目没有 kind，退回看名字
+                   or oc.get("name", "").endswith("·身份（定声）")):
             clone_delete(old)
     return {"identity": clone["id"], "file": item["file"], "script": annotate(load_script(name))}
 
@@ -3478,6 +3612,7 @@ class ScriptFixRequest(BaseModel):
 
 
 @app.post("/api/script/{name}/fix-voice")
+@busy_route("正在定声")
 def fix_script_voice(name: str, req: ScriptFixRequest):
     """台词库里的定声：自动挑这个角色已选定的最长一条（至少 3 秒）做参考音频。
     角色用的是「角色」就改那个角色；直接选的音色就只改这个台词库里的分配。"""
