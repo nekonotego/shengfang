@@ -472,11 +472,13 @@ path traversal and malformed input — run it after changing anything that handl
 
 ## Use it from other programs
 
-While Shengfang is open, other programs on the same PC can get speech from it with one HTTP
-request: `POST http://127.0.0.1:7860/v1/tts` with `{"text", "lang", "voice"}` returns a WAV.
-`voice` is the name of a character you saved; in languages other than its own, the same voice is
-read by Qwen3-TTS. Web pages can't call it. Details and a voice-assistant example are in
-[docs/api.md](docs/api.md).
+Everything Shengfang does is also available to other programs on the same PC through one local
+HTTP API under `http://127.0.0.1:7860/v1/`: speaking a line, in its own format or OpenAI's
+(`/v1/audio/speech`, so tools that support OpenAI text-to-speech work by changing the base URL),
+listing voices, loading engines, and the whole line-library workflow from import to export.
+Voice assistants, editor plugins and build scripts all use the same calls. Web pages can't use
+it. The reference is [docs/api.md](docs/api.md); `GET /v1/openapi.json` gives a machine-readable
+spec.
 
 ## Contributing
 

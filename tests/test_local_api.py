@@ -176,3 +176,109 @@ def test_normal_lengths_pass(env):
     assert not app.api_runaway("Sistemas en línea. ¿En qué puedo ayudar?", 6.6)
     assert not app.api_runaway("系统已就绪，有什么可以帮你？", 4.0)
     assert app.api_runaway("系统已就绪。", 15.0)
+
+
+# ---------------------------------------------------------------- 统一接口：格式、OpenAI 兼容
+
+@pytest.mark.parametrize("fmt, magic", [("wav", b"RIFF"), ("flac", b"fLaC"), ("ogg", b"OggS"), ("opus", b"OggS")])
+def test_audio_formats(env, fmt, magic):
+    app, c, calls = env
+    r = post(c, {"text": "hi", "lang": "en", "voice": "ultron", "format": fmt})
+    assert r.status_code == 200 and r.content[:4] == magic
+
+
+def test_mp3(env):
+    app, c, calls = env
+    r = post(c, {"text": "hi", "lang": "en", "voice": "ultron", "format": "mp3"})
+    assert r.status_code == 200 and r.headers["content-type"] == "audio/mpeg"
+    assert r.content[:3] == b"ID3" or r.content[0] == 0xFF
+
+
+def test_unknown_format_is_refused(env):
+    app, c, calls = env
+    assert post(c, {"text": "hi", "lang": "en", "voice": "ultron", "format": "aac"}).status_code == 400
+    assert not calls
+
+
+def test_openai_compatible_speech(env):
+    """现成支持 OpenAI TTS 的软件：把地址换成 http://127.0.0.1:7860/v1 就能用。默认回 mp3。"""
+    app, c, calls = env
+    r = c.post("/v1/audio/speech", content=json.dumps({"model": "tts-1", "input": "你好", "voice": "ultron"}),
+               headers=J)
+    assert r.status_code == 200 and r.headers["content-type"] == "audio/mpeg"
+    assert calls[-1].lang == "zh-qwen"                          # 没给语言：从文字猜
+    r = c.post("/v1/audio/speech", content=json.dumps({"input": "hi", "voice": "ryan", "response_format": "wav",
+                                                       "speed": 1.5, "instructions": "whispering"}), headers=J)
+    assert r.content[:4] == b"RIFF"
+    assert (calls[-1].speed, calls[-1].style) == (1.5, "whispering")
+
+
+def test_style_reaches_a_character_but_its_seed_and_speed_stay(env):
+    app, c, calls = env
+    post(c, {"text": "やあ", "lang": "ja", "voice": "ultron", "style": "angry", "seed": 7, "speed": 1.8})
+    req = calls[-1]
+    assert req.character == "c1" and req.style == "angry" and req.seed is None   # 角色的种子由 generate_one 套上
+
+
+# ---------------------------------------------------------------- 统一接口：系统、引擎、台词库
+
+def test_health_and_spec(env):
+    app, c, calls = env
+    h = c.get("/v1/health").json()
+    assert h["name"] == "Shengfang" and h["api"] == 1 and {e["name"] for e in h["engines"]} >= {"qwen", "irodori"}
+    spec = c.get("/v1/openapi.json").json()
+    assert spec["paths"] and all(k.startswith("/v1/") for k in spec["paths"])
+    assert {"/v1/tts", "/v1/audio/speech", "/v1/libraries/{name}/generate"} <= set(spec["paths"])
+
+
+def test_engines_can_be_driven(env, monkeypatch):
+    app, c, calls = env
+    seen = []
+    monkeypatch.setattr(app, "worker_start", lambda n: seen.append(("start", n)))
+    monkeypatch.setattr(app, "worker_stop", lambda n: seen.append(("stop", n)))
+    assert c.get("/v1/engines").status_code == 200
+    assert c.post("/v1/engines/qwen/start", headers=J, content="{}").status_code == 200
+    assert c.post("/v1/engines/qwen/stop", headers=J, content="{}").status_code == 200
+    assert ("start", "qwen") in seen and ("stop", "qwen") in seen
+
+
+def test_a_whole_line_library_through_v1(env, monkeypatch):
+    """导入 → 配角色 → 生成 → 看进度 → 导出，全程不带 X-Shengfang。"""
+    app, c, calls = env
+    monkeypatch.setattr(app, "_wait_engine", lambda e, in_job=True: None)
+    csv = "id,speaker,text\nl1,Anna,おはよう。\nl2,Ken,眠れなかった。\n"
+    r = c.post("/v1/libraries/demo/import", content=csv.encode("utf-8"),
+               headers={"Content-Type": "text/csv", "X-Filename": "demo.csv", "X-Lang": "ja-irodori"})
+    assert r.status_code == 200, r.text
+    assert any(s["file"] == "demo" for s in c.get("/v1/libraries").json())
+    cast = {"Anna": {"voice": "cap:f_calm30", "lang": "ja-irodori"}, "Ken": {"voice": "cap:m_calm30", "lang": "ja-irodori"}}
+    r = c.post("/v1/libraries/demo/settings", content=json.dumps({"cast": cast}), headers=J)
+    assert r.status_code == 200, r.text
+    assert c.post("/v1/libraries/demo/generate", content="{}", headers=J).status_code == 200
+    import time
+    for _ in range(100):
+        if not c.get("/v1/libraries/demo/job").json().get("running"):
+            break
+        time.sleep(0.05)
+    lib = c.get("/v1/libraries/demo").json()
+    assert all(ln["langs"]["ja"]["status"] == "picked" for ln in lib["lines"]), lib["lines"]
+    assert c.get("/v1/export-presets").status_code == 200
+    r = c.post("/v1/libraries/demo/export", content=json.dumps({"preset": "ue5"}), headers=J)
+    assert r.status_code == 200 and r.content[:2] == b"PK"
+    assert c.get("/v1/libraries/demo/csv").status_code == 200
+    assert c.post("/v1/libraries/nope/settings", content="{}", headers=J).status_code == 404
+
+
+@pytest.mark.parametrize("ctype", ["", "text/plain", "application/x-www-form-urlencoded", "multipart/form-data; boundary=x"])
+def test_simple_requests_that_skip_the_browser_preflight_are_refused(env, ctype):
+    app, c, calls = env
+    headers = {"Content-Type": ctype} if ctype else {}
+    r = c.post("/v1/engines/qwen/start", content=b"", headers=headers)
+    assert r.status_code == 403
+
+
+def test_csv_import_from_a_web_page_is_refused(env):
+    app, c, calls = env
+    r = c.post("/v1/libraries/x/import", content=b"id,speaker,text\n1,A,hi\n",
+               headers={"Content-Type": "text/csv", "Origin": "http://evil.example"})
+    assert r.status_code == 403

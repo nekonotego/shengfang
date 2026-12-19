@@ -198,15 +198,20 @@ def _hostname(value: str) -> str:
 
 
 # 本机程序（语音助手、脚本、编辑器插件）调用 /v1 时不会带 X-Shengfang。放行的条件：
-# 没有 Origin（浏览器发 POST 一定带，不管同站跨站），而且是 application/json（网页想跨站
-# 发这种请求必须先预检，这里不回 CORS 头，预检必然失败）。Host 校验照旧，挡 DNS 重绑定。
+# 没有 Origin（浏览器发 POST 一定带，不管同站跨站），而且 Content-Type 不是那三种「简单」类型
+# （application/json、text/csv 这些网页想跨站发都得先预检，这里不回 CORS 头，预检必然失败）。
+# Host 校验照旧，挡 DNS 重绑定。
 API_ON = os.environ.get("SHENGFANG_API", "1") != "0"
+
+
+# 浏览器不经预检就能跨站发出的三种类型（CORS 的「简单请求」）。不带类型也不行。
+SIMPLE_TYPES = {"", "application/x-www-form-urlencoded", "multipart/form-data", "text/plain"}
 
 
 def _local_program(request: Request) -> bool:
     ctype = request.headers.get("content-type", "").split(";")[0].strip().lower()
     return (API_ON and request.url.path.startswith("/v1/") and request.headers.get("origin") is None
-            and ctype == "application/json")
+            and ctype not in SIMPLE_TYPES)
 
 
 @app.exception_handler(RequestValidationError)
@@ -1010,19 +1015,33 @@ def tts(req: TTSRequest):
         return generate_one(req)
 
 
-# ---------- 本机程序调用的接口（/v1）----------
-# 给语音助手（比如 Ultron）、脚本、游戏编辑器用：POST {"text","lang","voice"}，直接回 wav。
-# lang 用两个字母（zh/ja/en/es/ko/fr/it），voice 写声坊里角色的名字或 id。
-# 角色本来的语言就用角色本来的引擎；别的语言交给 Qwen3-TTS，用同一个声音、同一个种子，
-# 所以一个角色能说七种语言，音色不变。整套设置都在 docs/api.md。
+# ---------- 本机程序调用的统一接口（/v1）----------
+# 声坊能做的事，别的软件都能通过 /v1 调用：说一句话（自家格式和 OpenAI 格式）、查声音、
+# 管引擎、整套台词库流程（导入、配角色、加语言、生成、看进度、导出）。规则统一：
+# 只收本机程序（见 _local_program），返回 JSON 或音频，出错时 {"detail": "..."}。
+# 文档在 docs/api.md，机器可读的说明在 GET /v1/openapi.json。
+API_VERSION = 1
 API_LANGS = ("ja", "en", "zh", "ko", "fr", "es", "it")
 QWEN_NAMES = {s[0].lower(): s[0] for s in QWEN_SPEAKERS}
+AUDIO_TYPES = {"wav": "audio/wav", "flac": "audio/flac", "mp3": "audio/mpeg", "ogg": "audio/ogg", "opus": "audio/ogg"}
+
+
+def app_version() -> str:
+    try:
+        m = re.search(r"filevers=\((\d+), (\d+), (\d+)", (ROOT / "version_info.txt").read_text(encoding="utf-8"))
+        return ".".join(m.groups()) if m else ""
+    except OSError:
+        return ""
 
 
 class SpeakRequest(BaseModel):
     text: str = Field(..., max_length=MAX_CHARS)
     lang: str = Field("", max_length=20)
     voice: str = Field("", max_length=120)
+    style: str = Field("", max_length=500)              # 演法，如 "whispering, scared"
+    speed: float | None = Field(None, ge=0.5, le=2.0, allow_inf_nan=False)
+    seed: int | None = Field(None, ge=0, le=2 ** 31 - 1)
+    format: str = Field("wav", max_length=8)            # wav / flac / mp3 / ogg / opus
 
 
 def api_lang(lang: str, text: str) -> str:
@@ -1033,7 +1052,8 @@ def api_lang(lang: str, text: str) -> str:
 
 
 def api_request(text: str, code: str, voice: str) -> TTSRequest:
-    """把 (语言, 声音名) 变成一条声坊的生成请求。"""
+    """把 (语言, 声音名) 变成一条声坊的生成请求。
+    角色本来的语言用它自己的引擎；别的语言交给 Qwen3-TTS，同一个声音、种子、音高，所以音色不变。"""
     v = (voice or "").strip()
     qwen = f"{code}-qwen"
     ch = next((c for c in load_characters() if v and (c.get("id") == v or c.get("name", "").lower() == v.lower())), None)
@@ -1041,7 +1061,6 @@ def api_request(text: str, code: str, voice: str) -> TTSRequest:
         tag = ch.get("lang", "")
         if tag in ENGINE_LANGS and ENGINE_LANGS[tag][1] == code and worker_installed(ENGINE_LANGS[tag][0]):
             return TTSRequest(text=text, lang=tag, voice=ch.get("voice", ""), character=ch["id"], no_history=True)
-        # 别的语言：同一个声音、同一个种子交给 Qwen3-TTS
         return TTSRequest(text=text, lang=qwen, voice=ch.get("voice", ""), instruct=ch.get("instruct", ""),
                           seed=ch.get("seed"), speed=ch.get("speed", 1.0), pitch=ch.get("pitch", 0.0),
                           no_history=True)
@@ -1054,7 +1073,8 @@ def api_request(text: str, code: str, voice: str) -> TTSRequest:
         return TTSRequest(text=text, lang=tag, voice=v, no_history=True)
     names = [c.get("name") for c in load_characters()][:20]
     raise HTTPException(400, (f"找不到声音「{v}」。" if v else "请在 voice 里写一个角色名。")
-                        + (f"现有角色：{'、'.join(names)}" if names else "先在声坊里把喜欢的声音存成角色。"))
+                        + (f"现有角色：{'、'.join(names)}" if names else "先在声坊里把喜欢的声音存成角色。")
+                        + " 全部可用的名字见 GET /v1/voices。")
 
 
 def api_runaway(text: str, seconds: float) -> bool:
@@ -1064,14 +1084,21 @@ def api_runaway(text: str, seconds: float) -> bool:
     return float(seconds or 0) > 3 + 2.5 * expected
 
 
-@app.post("/v1/tts")
-def api_tts(req: SpeakRequest):
-    """本机程序用：返回 wav。引擎没加载好时回 503 和 Retry-After，同时在后台把它拉起来，
-    调用方先用别的声音顶上，过一会儿再来就快了。声坊正在忙别的（生成台词库等）时不去换引擎。"""
+def api_speak(req: SpeakRequest):
+    """所有「说一句话」的接口都走这里。返回 (wav 路径, 时长) 或一个 503 回应。
+    引擎没加载好：回 503 + Retry-After，同时在后台拉起来；声坊正忙别的事时不去换引擎。"""
     text = req.text.strip()
     if not text:
         raise HTTPException(400, "文本不能为空")
+    fmt = (req.format or "wav").lower()
+    if fmt not in AUDIO_TYPES:
+        raise HTTPException(400, f"不支持的格式：{fmt}（可用：{'、'.join(AUDIO_TYPES)}）")
     tts_req = api_request(text, api_lang(req.lang, text), req.voice)
+    over = {k: v for k, v in (("style", req.style.strip()), ("speed", req.speed), ("seed", req.seed)) if v}
+    if over and not tts_req.character:
+        tts_req = tts_req.model_copy(update=over)
+    elif req.style.strip():
+        tts_req = tts_req.model_copy(update={"style": req.style.strip()})
     engine = ENGINE_LANGS[tts_req.lang][0]
     st = worker_status(engine)
     if not st["installed"]:
@@ -1089,25 +1116,91 @@ def api_tts(req: SpeakRequest):
         if api_runaway(text, item["duration"]):
             # 偶尔模型停不下来（实测一句 40 个字母的西语出了 29 秒）。助手放出来就是半分钟的胡话。
             (OUT / item["file"]).unlink(missing_ok=True)
-            if tts_req.seed is not None:          # 角色的种子是固定的：重来还是一样，让调用方换别的声音
+            if tts_req.seed is not None:          # 种子固定：重来还是一样，让调用方换别的声音
                 raise HTTPException(502, f"这句生成出了 {item['duration']} 秒，明显太长，已丢弃")
             item = generate_one(tts_req)
             if api_runaway(text, item["duration"]):
                 (OUT / item["file"]).unlink(missing_ok=True)
                 raise HTTPException(502, f"这句生成出了 {item['duration']} 秒，明显太长，已丢弃")
-    path = OUT / item["file"]
-    # 不进历史，发完就删：助手一天说几百句，留着只会把 outputs 塞满
-    return FileResponse(path, media_type="audio/wav", headers={"X-Shengfang-Seconds": str(item["duration"])},
-                        background=BackgroundTask(lambda: path.unlink(missing_ok=True)))
+    return OUT / item["file"], item["duration"]
 
 
-@app.get("/v1/voices")
+def api_audio(path: Path, seconds, fmt: str) -> Response:
+    """把生成好的 wav 按要求的格式发出去，发完就删（不进历史，免得 outputs 被塞满）。"""
+    fmt = fmt.lower()
+    headers = {"X-Shengfang-Seconds": str(seconds)}
+    try:
+        if fmt == "wav":
+            return Response(path.read_bytes(), media_type="audio/wav", headers=headers)
+        audio, sr = sf.read(str(path), dtype="float32")
+        buf = io.BytesIO()
+        if fmt == "flac":
+            sf.write(buf, audio, sr, format="FLAC")
+        elif fmt == "mp3":
+            sf.write(buf, audio, sr, format="MP3")
+        elif fmt == "ogg":
+            sf.write(buf, audio, sr, format="OGG", subtype="VORBIS")
+        else:                                       # opus：只收 8/12/16/24/48 kHz，统一成 48 kHz
+            if sr != 48000:
+                audio, sr = apx.resample(audio, sr, 48000), 48000
+            sf.write(buf, audio, sr, format="OGG", subtype="OPUS")
+        return Response(buf.getvalue(), media_type=AUDIO_TYPES[fmt], headers=headers)
+    finally:
+        path.unlink(missing_ok=True)
+
+
+@app.post("/v1/tts", tags=["speech"])
+def api_tts(req: SpeakRequest):
+    """说一句话。voice 写角色名（推荐）、Qwen3-TTS 预设名、ref:克隆音色 或 cap:声音描述。"""
+    r = api_speak(req)
+    return r if isinstance(r, Response) else api_audio(r[0], r[1], req.format)
+
+
+class OpenAISpeech(BaseModel):
+    """OpenAI 的 /v1/audio/speech 格式，现成的软件改个地址就能用。model 不看。"""
+    model: str = Field("", max_length=80)
+    input: str = Field(..., max_length=MAX_CHARS)
+    voice: str = Field("", max_length=120)
+    response_format: str = Field("mp3", max_length=8)
+    speed: float = Field(1.0, ge=0.25, le=4.0, allow_inf_nan=False)
+    instructions: str = Field("", max_length=500)
+    language: str = Field("", max_length=20)          # 不是 OpenAI 的字段：不填就从文字猜
+
+
+@app.post("/v1/audio/speech", tags=["speech"])
+def api_openai_speech(req: OpenAISpeech):
+    fmt = "wav" if req.response_format.lower() == "pcm" else req.response_format
+    sp = SpeakRequest(text=req.input, lang=req.language, voice=req.voice, style=req.instructions,
+                      speed=min(2.0, max(0.5, req.speed)) if req.speed != 1.0 else None, format=fmt)
+    r = api_speak(sp)
+    return r if isinstance(r, Response) else api_audio(r[0], r[1], fmt)
+
+
+@app.get("/v1/voices", tags=["speech"])
 def api_voices():
-    """能在 voice 里写的名字：角色（推荐）和 Qwen3-TTS 的预设音色。"""
+    """能在 voice 里写的名字：角色（推荐）、克隆音色、预置声音描述、Qwen3-TTS 预设音色。"""
     return {"langs": list(API_LANGS),
             "characters": [{"name": c.get("name"), "id": c.get("id"),
                             "lang": ENGINE_LANGS.get(c.get("lang", ""), ("", ""))[1]} for c in load_characters()],
+            "clones": [{"voice": "ref:" + c["id"], "name": c.get("name", "")} for c in load_clones() if c.get("id")],
+            "designs": [{"voice": "cap:" + v[0], "name": v[2], "description": v[4]} for v in VOICE_PRESETS],
             "presets": [s[0] for s in QWEN_SPEAKERS]}
+
+
+@app.get("/v1/health", tags=["system"])
+def api_health():
+    """声坊在不在、什么版本、哪些引擎装了和加载好了。"""
+    return {"name": "Shengfang", "version": app_version(), "api": API_VERSION, "busy": busy_state(),
+            "engines": [{"name": n, "installed": s["installed"], "running": s["running"], "ready": s["ready"]}
+                        for n, s in ((n, worker_status(n)) for n in WORKERS)]}
+
+
+@app.get("/v1/openapi.json", include_in_schema=False)
+def api_openapi():
+    """只含 /v1 的机器可读说明，给别的软件生成客户端用。"""
+    spec = app.openapi()
+    return {**spec, "info": {"title": "Shengfang local API", "version": f"{API_VERSION}.{app_version()}"},
+            "paths": {k: v for k, v in spec["paths"].items() if k.startswith("/v1/")}}
 
 
 # ---------- 角色（固定声线）----------
@@ -3760,6 +3853,42 @@ def fix_script_voice(name: str, req: ScriptFixRequest):
             cur["cast"][req.speaker].update(voice="ref:" + clone["id"], lang=s.get("lang"))
             save_script(cur)
     return {"text": text, "script": annotate(load_script(name))}
+
+
+# /v1 也覆盖界面能做的其他事：直接复用窗口用的那些函数，参数和返回都一样，只是路径统一、
+# 不用 X-Shengfang（规则见 _local_program）。导入台词库时请求体就是文件本身，
+# 文件名、语言放在 X-Filename、X-Lang、X-Text-Lang 头里，Content-Type 写 text/csv 之类即可。
+class LibrarySettings(BaseModel):
+    cast: dict | None = None
+    takes: int | None = Field(None, ge=1, le=5)
+    add_languages: list[str] = []
+    rename: str = Field("", max_length=80)
+
+
+def api_library_settings(name: str, req: LibrarySettings):
+    """配角色、改每句版本数、加语言、改名，一次说清要改的那几项。"""
+    load_script(name)                       # 不存在就 404
+    return put_script(ScriptMeta(file=name, name=req.rename, cast=req.cast, takes=req.takes,
+                                 add_languages=req.add_languages))
+
+
+for _m, _path, _fn, _tag in (
+        ("GET", "/v1/engines", engines_all, "engines"),
+        ("POST", "/v1/engines/{name}/start", engine_start, "engines"),
+        ("POST", "/v1/engines/{name}/stop", engine_stop, "engines"),
+        ("GET", "/v1/libraries", list_scripts, "libraries"),
+        ("GET", "/v1/libraries/{name}", get_script, "libraries"),
+        ("POST", "/v1/libraries/{name}/import", import_script, "libraries"),
+        ("POST", "/v1/libraries/{name}/settings", api_library_settings, "libraries"),
+        ("POST", "/v1/libraries/{name}/identity", make_identity, "libraries"),
+        ("POST", "/v1/libraries/{name}/generate", generate_script, "libraries"),
+        ("GET", "/v1/libraries/{name}/job", script_job, "libraries"),
+        ("POST", "/v1/libraries/{name}/job/cancel", cancel_script_job, "libraries"),
+        ("POST", "/v1/libraries/{name}/export", export_script, "libraries"),
+        ("GET", "/v1/libraries/{name}/csv", script_csv, "libraries"),
+        ("GET", "/v1/export-presets", export_presets, "libraries"),
+        ("GET", "/v1/characters", list_characters, "speech")):
+    app.add_api_route(_path, _fn, methods=[_m], tags=[_tag])
 
 
 if __name__ == "__main__":
