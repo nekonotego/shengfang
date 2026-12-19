@@ -1,0 +1,178 @@
+"""本机程序调用的接口（/v1/tts、/v1/voices）：python -m pytest tests/test_local_api.py
+
+在临时目录里复制一份程序跑，引擎换成假的：不碰真实的 outputs 和 characters.json。
+"""
+import importlib
+import json
+import os
+import shutil
+import sys
+
+import numpy as np
+import pytest
+import soundfile as sf
+
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+J = {"Content-Type": "application/json"}
+
+
+@pytest.fixture()
+def env(tmp_path, monkeypatch):
+    for f in ("app.py", "script_lib.py", "audio_post.py", "subs.py", "index.html", "i18n.js"):
+        shutil.copy(os.path.join(HERE, f), tmp_path / f)
+    (tmp_path / "outputs").mkdir()
+    monkeypatch.syspath_prepend(str(tmp_path))
+    for m in ("app", "script_lib", "audio_post", "subs"):
+        sys.modules.pop(m, None)
+    app = importlib.import_module("app")
+    calls = []
+
+    def fake_generate(req):
+        calls.append(req)
+        name = "%d.wav" % len(calls)
+        sf.write(str(app.OUT / name), np.zeros(2400, dtype="float32"), 24000)
+        return {"file": name, "duration": 0.1}
+
+    monkeypatch.setattr(app, "generate_one", fake_generate)
+    monkeypatch.setattr(app, "worker_installed", lambda e: True)
+    monkeypatch.setattr(app, "worker_status", lambda e: {"installed": True, "ready": True, "running": True,
+                                                         "error": None, "title": e})
+    app.save_characters([{"id": "c1", "name": "Ultron", "lang": "ja-irodori", "voice": "cap:m_deep40",
+                          "seed": 42, "speed": 1.0, "pitch": -1.0, "instruct": ""}])
+    from fastapi.testclient import TestClient
+    return app, TestClient(app.app, base_url="http://127.0.0.1"), calls
+
+
+def post(c, body, **headers):
+    return c.post("/v1/tts", content=json.dumps(body), headers={**J, **headers})
+
+
+def test_a_local_program_gets_wav_without_the_window_header(env):
+    app, c, calls = env
+    r = post(c, {"text": "こんにちは", "lang": "ja", "voice": "ultron"})
+    assert r.status_code == 200
+    assert r.headers["content-type"] == "audio/wav"
+    assert r.content[:4] == b"RIFF"
+    assert calls[-1].character == "c1" and calls[-1].lang == "ja-irodori"
+    assert calls[-1].no_history
+
+
+def test_other_languages_keep_the_same_voice_on_qwen(env):
+    """角色是日语 Irodori 的：说中文、英文、西班牙语时用 Qwen3-TTS，但声音、种子、音高照旧。"""
+    app, c, calls = env
+    for code in ("zh", "en", "es"):
+        assert post(c, {"text": "hola", "lang": code, "voice": "Ultron"}).status_code == 200
+        req = calls[-1]
+        assert req.lang == f"{code}-qwen"
+        assert (req.voice, req.seed, req.pitch, req.character) == ("cap:m_deep40", 42, -1.0, "")
+
+
+def test_lang_accepts_region_codes_and_guesses_when_missing(env):
+    app, c, calls = env
+    assert post(c, {"text": "你好", "lang": "zh-CN", "voice": "ultron"}).status_code == 200
+    assert calls[-1].lang == "zh-qwen"
+    assert post(c, {"text": "你好", "voice": "ultron"}).status_code == 200
+    assert calls[-1].lang == "zh-qwen"
+    assert post(c, {"text": "hi", "lang": "xx", "voice": "ultron"}).status_code == 400
+
+
+def test_qwen_preset_names_work_and_unknown_voices_explain_themselves(env):
+    app, c, calls = env
+    assert post(c, {"text": "hi", "lang": "en", "voice": "ryan"}).status_code == 200
+    assert (calls[-1].lang, calls[-1].voice) == ("en-qwen", "Ryan")
+    r = post(c, {"text": "hi", "lang": "en", "voice": "nobody"})
+    assert r.status_code == 400 and "Ultron" in r.json()["detail"]
+
+
+def test_the_file_is_deleted_after_sending(env):
+    app, c, calls = env
+    post(c, {"text": "hi", "lang": "en", "voice": "ultron"})
+    assert not any(app.OUT.glob("*.wav"))
+
+
+def test_engine_not_ready_starts_it_and_says_when_to_retry(env, monkeypatch):
+    app, c, calls = env
+    started = []
+    monkeypatch.setattr(app, "worker_status", lambda e: {"installed": True, "ready": False, "running": False,
+                                                         "error": None, "title": e})
+    monkeypatch.setattr(app, "worker_start", lambda e: started.append(e))
+    r = post(c, {"text": "hi", "lang": "en", "voice": "ultron"})
+    assert r.status_code == 503 and r.headers["retry-after"] == "60"
+    import time
+    time.sleep(0.2)
+    assert started == ["qwen"] and not calls
+
+
+def test_does_not_swap_engines_while_shengfang_is_busy(env, monkeypatch):
+    app, c, calls = env
+    started = []
+    monkeypatch.setattr(app, "worker_status", lambda e: {"installed": True, "ready": False, "running": False,
+                                                         "error": None, "title": e})
+    monkeypatch.setattr(app, "worker_start", lambda e: started.append(e))
+    with app.busy("生成台词库"):
+        r = post(c, {"text": "hi", "lang": "en", "voice": "ultron"})
+    assert r.status_code == 503 and "生成台词库" in r.json()["detail"]
+    assert not started
+
+
+@pytest.mark.parametrize("headers, status", [
+    ({"Origin": "http://evil.example"}, 403),        # 跨站网页
+    ({"Origin": "http://127.0.0.1:3000"}, 403),       # 本机别的网页：也不放行
+    ({"Content-Type": "text/plain"}, 403),            # 不用预检就能发的「简单请求」
+])
+def test_web_pages_cannot_use_it(env, headers, status):
+    app, c, calls = env
+    r = post(c, {"text": "hi", "lang": "en", "voice": "ultron"}, **headers)
+    assert r.status_code == status and not calls
+
+
+def test_dns_rebinding_is_still_blocked(env):
+    app, c, calls = env
+    r = c.post("http://attacker.example/v1/tts", content=json.dumps({"text": "hi", "voice": "ultron"}), headers=J)
+    assert r.status_code == 403 and not calls
+
+
+def test_the_window_only_api_still_needs_its_header(env):
+    app, c, calls = env
+    assert c.post("/api/tts", content=json.dumps({"text": "hi"}), headers=J).status_code == 403
+
+
+def test_it_can_be_switched_off(env, monkeypatch):
+    app, c, calls = env
+    monkeypatch.setattr(app, "API_ON", False)
+    assert post(c, {"text": "hi", "lang": "en", "voice": "ultron"}).status_code == 404
+    assert c.get("/v1/voices").status_code == 404
+
+
+def test_voices_lists_characters_and_presets(env):
+    app, c, calls = env
+    d = c.get("/v1/voices").json()
+    assert d["characters"] == [{"name": "Ultron", "id": "c1", "lang": "ja"}]
+    assert "Ryan" in d["presets"] and "es" in d["langs"]
+
+
+def test_runaway_audio_is_dropped(env, monkeypatch):
+    """实测：一句 40 个字母的西语，Qwen3 偶尔会出 29 秒。没有固定种子时重来一次，还不行就报错。"""
+    app, c, calls = env
+    lengths = iter([29.1, 3.0])
+
+    def gen(req):
+        calls.append(req)
+        name = "%d.wav" % len(calls)
+        sf.write(str(app.OUT / name), np.zeros(2400, dtype="float32"), 24000)
+        return {"file": name, "duration": next(lengths)}
+
+    monkeypatch.setattr(app, "generate_one", gen)
+    text = "Sistemas en línea. ¿En qué puedo ayudar?"
+    assert post(c, {"text": text, "lang": "es", "voice": "ryan"}).status_code == 200
+    assert len(calls) == 2 and not any(app.OUT.glob("*.wav"))
+    lengths = iter([29.1])
+    r = post(c, {"text": text, "lang": "es", "voice": "ultron"})      # 角色：种子固定，不重来
+    assert r.status_code == 502 and not any(app.OUT.glob("*.wav"))
+
+
+def test_normal_lengths_pass(env):
+    app, c, calls = env
+    assert not app.api_runaway("Sistemas en línea. ¿En qué puedo ayudar?", 6.6)
+    assert not app.api_runaway("系统已就绪，有什么可以帮你？", 4.0)
+    assert app.api_runaway("系统已就绪。", 15.0)

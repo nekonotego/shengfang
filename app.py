@@ -39,6 +39,7 @@ import uvicorn
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
+from starlette.background import BackgroundTask
 from pydantic import BaseModel, Field
 
 ROOT = Path(__file__).resolve().parent
@@ -196,6 +197,18 @@ def _hostname(value: str) -> str:
     return value.rsplit(":", 1)[0] if value.count(":") == 1 else value
 
 
+# 本机程序（语音助手、脚本、编辑器插件）调用 /v1 时不会带 X-Shengfang。放行的条件：
+# 没有 Origin（浏览器发 POST 一定带，不管同站跨站），而且是 application/json（网页想跨站
+# 发这种请求必须先预检，这里不回 CORS 头，预检必然失败）。Host 校验照旧，挡 DNS 重绑定。
+API_ON = os.environ.get("SHENGFANG_API", "1") != "0"
+
+
+def _local_program(request: Request) -> bool:
+    ctype = request.headers.get("content-type", "").split(";")[0].strip().lower()
+    return (API_ON and request.url.path.startswith("/v1/") and request.headers.get("origin") is None
+            and ctype == "application/json")
+
+
 @app.exception_handler(RequestValidationError)
 async def _bad_input(request: Request, exc: RequestValidationError):
     # 默认的处理会把原始输入（可能是 NaN、无穷）原样放进回应，JSON 编不出来就变成 500
@@ -210,7 +223,10 @@ async def _guard(request: Request, call_next):
     origin = request.headers.get("origin")
     if origin is not None and _hostname(urllib.parse.urlsplit(origin).netloc) not in LOCAL_HOSTS:
         return JSONResponse({"detail": "不接受来自其他网页的请求"}, status_code=403)
-    if request.method not in SAFE_METHODS and request.headers.get(CLIENT_HEADER) != "1":
+    if request.url.path.startswith("/v1/") and not API_ON:
+        return JSONResponse({"detail": "本机接口已关闭（SHENGFANG_API=0）"}, status_code=404)
+    if request.method not in SAFE_METHODS and request.headers.get(CLIENT_HEADER) != "1" \
+            and not _local_program(request):
         return JSONResponse({"detail": "缺少 X-Shengfang 请求头"}, status_code=403)
     resp = await call_next(request)
     # 不许别的网页用 iframe 把声坊嵌进去（点击劫持：iframe 里的页面自己就带 X-Shengfang）
@@ -992,6 +1008,106 @@ def voices():
 def tts(req: TTSRequest):
     with busy("正在合成语音"):
         return generate_one(req)
+
+
+# ---------- 本机程序调用的接口（/v1）----------
+# 给语音助手（比如 Ultron）、脚本、游戏编辑器用：POST {"text","lang","voice"}，直接回 wav。
+# lang 用两个字母（zh/ja/en/es/ko/fr/it），voice 写声坊里角色的名字或 id。
+# 角色本来的语言就用角色本来的引擎；别的语言交给 Qwen3-TTS，用同一个声音、同一个种子，
+# 所以一个角色能说七种语言，音色不变。整套设置都在 docs/api.md。
+API_LANGS = ("ja", "en", "zh", "ko", "fr", "es", "it")
+QWEN_NAMES = {s[0].lower(): s[0] for s in QWEN_SPEAKERS}
+
+
+class SpeakRequest(BaseModel):
+    text: str = Field(..., max_length=MAX_CHARS)
+    lang: str = Field("", max_length=20)
+    voice: str = Field("", max_length=120)
+
+
+def api_lang(lang: str, text: str) -> str:
+    code = (lang or "").strip().lower().replace("_", "-").split("-")[0] or guess_lang(text)
+    if code not in API_LANGS:
+        raise HTTPException(400, f"不支持的语言：{lang or code}（可用：{'、'.join(API_LANGS)}）")
+    return code
+
+
+def api_request(text: str, code: str, voice: str) -> TTSRequest:
+    """把 (语言, 声音名) 变成一条声坊的生成请求。"""
+    v = (voice or "").strip()
+    qwen = f"{code}-qwen"
+    ch = next((c for c in load_characters() if v and (c.get("id") == v or c.get("name", "").lower() == v.lower())), None)
+    if ch:
+        tag = ch.get("lang", "")
+        if tag in ENGINE_LANGS and ENGINE_LANGS[tag][1] == code and worker_installed(ENGINE_LANGS[tag][0]):
+            return TTSRequest(text=text, lang=tag, voice=ch.get("voice", ""), character=ch["id"], no_history=True)
+        # 别的语言：同一个声音、同一个种子交给 Qwen3-TTS
+        return TTSRequest(text=text, lang=qwen, voice=ch.get("voice", ""), instruct=ch.get("instruct", ""),
+                          seed=ch.get("seed"), speed=ch.get("speed", 1.0), pitch=ch.get("pitch", 0.0),
+                          no_history=True)
+    if v.lower() in QWEN_NAMES:
+        return TTSRequest(text=text, lang=qwen, voice=QWEN_NAMES[v.lower()], no_history=True)
+    if v.startswith("ref:") and find_clone(v):
+        return TTSRequest(text=text, lang=xlang_default(code) or qwen, voice=v, no_history=True)
+    if v.startswith(("cap:", "design:")) and v.split(":", 1)[1] in PRESET_BY_KEY:
+        tag = "ja-irodori" if code == "ja" and worker_installed("irodori") else qwen
+        return TTSRequest(text=text, lang=tag, voice=v, no_history=True)
+    names = [c.get("name") for c in load_characters()][:20]
+    raise HTTPException(400, (f"找不到声音「{v}」。" if v else "请在 voice 里写一个角色名。")
+                        + (f"现有角色：{'、'.join(names)}" if names else "先在声坊里把喜欢的声音存成角色。"))
+
+
+def api_runaway(text: str, seconds: float) -> bool:
+    """按字数估个正常时长（中日韩约每秒 5 字，其他约每秒 12 个字母），超出两倍半再加 3 秒就算跑飞。"""
+    cjk = len(re.findall(r"[\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af]", text))
+    expected = cjk / 5 + (len(text) - cjk) / 12
+    return float(seconds or 0) > 3 + 2.5 * expected
+
+
+@app.post("/v1/tts")
+def api_tts(req: SpeakRequest):
+    """本机程序用：返回 wav。引擎没加载好时回 503 和 Retry-After，同时在后台把它拉起来，
+    调用方先用别的声音顶上，过一会儿再来就快了。声坊正在忙别的（生成台词库等）时不去换引擎。"""
+    text = req.text.strip()
+    if not text:
+        raise HTTPException(400, "文本不能为空")
+    tts_req = api_request(text, api_lang(req.lang, text), req.voice)
+    engine = ENGINE_LANGS[tts_req.lang][0]
+    st = worker_status(engine)
+    if not st["installed"]:
+        raise HTTPException(503, st["error"])
+    if not st["ready"]:
+        if not st["running"]:
+            if busy_state()["busy"]:
+                return JSONResponse({"detail": f"声坊正在忙：{busy_what() or '有任务在跑'}，稍后再试"},
+                                    status_code=503, headers={"Retry-After": "30"})
+            threading.Thread(target=worker_start, args=(engine,), daemon=True).start()
+        return JSONResponse({"detail": f"{st['title']} 正在加载，大约一分钟后再试"},
+                            status_code=503, headers={"Retry-After": "60"})
+    with busy("本机程序在合成语音"):
+        item = generate_one(tts_req)
+        if api_runaway(text, item["duration"]):
+            # 偶尔模型停不下来（实测一句 40 个字母的西语出了 29 秒）。助手放出来就是半分钟的胡话。
+            (OUT / item["file"]).unlink(missing_ok=True)
+            if tts_req.seed is not None:          # 角色的种子是固定的：重来还是一样，让调用方换别的声音
+                raise HTTPException(502, f"这句生成出了 {item['duration']} 秒，明显太长，已丢弃")
+            item = generate_one(tts_req)
+            if api_runaway(text, item["duration"]):
+                (OUT / item["file"]).unlink(missing_ok=True)
+                raise HTTPException(502, f"这句生成出了 {item['duration']} 秒，明显太长，已丢弃")
+    path = OUT / item["file"]
+    # 不进历史，发完就删：助手一天说几百句，留着只会把 outputs 塞满
+    return FileResponse(path, media_type="audio/wav", headers={"X-Shengfang-Seconds": str(item["duration"])},
+                        background=BackgroundTask(lambda: path.unlink(missing_ok=True)))
+
+
+@app.get("/v1/voices")
+def api_voices():
+    """能在 voice 里写的名字：角色（推荐）和 Qwen3-TTS 的预设音色。"""
+    return {"langs": list(API_LANGS),
+            "characters": [{"name": c.get("name"), "id": c.get("id"),
+                            "lang": ENGINE_LANGS.get(c.get("lang", ""), ("", ""))[1]} for c in load_characters()],
+            "presets": [s[0] for s in QWEN_SPEAKERS]}
 
 
 # ---------- 角色（固定声线）----------
