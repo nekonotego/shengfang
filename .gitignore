@@ -46,6 +46,7 @@ characters.json
 # presets.json 是各人自己的提示词库（属于个人创作内容），不随开源一起发出去。
 # 它服务的音效/音乐引擎已经移除，缺这个文件程序也照常运行（接口返回空）。
 presets.json
+api_settings.json
 dict.json
 
 # ---- 本机小工（遥控用），不属于发布内容 ----

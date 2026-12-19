@@ -197,11 +197,99 @@ def _hostname(value: str) -> str:
     return value.rsplit(":", 1)[0] if value.count(":") == 1 else value
 
 
+# ---------- 服务端的消息翻译（给 /v1 用）----------
+# 界面的 i18n.js 里已经有服务端中文消息的英文、日文版（整句词典 + 片段规则 + 子串替换）。
+# 接口直接读同一份表，同样的规则在 Python 里再走一遍：一处维护，界面和接口说的话一致。
+_I18N = {}
+
+
+def _js_str(raw: str) -> str:
+    try:
+        return json.loads('"' + raw + '"')
+    except ValueError:
+        return raw
+
+
+def _load_i18n() -> dict:
+    if _I18N:
+        return _I18N
+    try:
+        src = (ROOT / "i18n.js").read_text(encoding="utf-8")
+    except OSError:
+        _I18N["ok"] = False
+        return _I18N
+    pair = re.compile(r'"((?:[^"\\\n]|\\.)*)"\s*:\s*"((?:[^"\\]|\\.)*)"', re.S)
+
+    def block(start, end):
+        a = src.index(start); b = src.index(end, a)
+        return {_js_str(k): _js_str(v) for k, v in pair.findall(src[a:b])}
+    dicts = {"en": block("var EN = {", "var JA = {"), "ja": block("var JA = {", "var PATTERNS")}
+
+    def rules(start, end):
+        out = []
+        a = src.index(start); b = src.index("];", a)
+        for m in re.finditer(r"\[\s*/((?:[^/\\\n]|\\.)+)/([a-z]*)\s*,\s*\{([^}]*)\}\s*\]", src[a:b]):
+            reps = {lang: _js_str(v) for lang, v in re.findall(r'(en|ja)\s*:\s*"((?:[^"\\]|\\.)*)"', m.group(3))}
+            try:
+                rx = re.compile(m.group(1))
+            except re.error:
+                continue
+            out.append((rx, 0 if "g" in m.group(2) else 1,
+                        {k: re.sub(r"\$(\d)", r"\\g<\1>", v) for k, v in reps.items()}))
+        return out
+    short_ok = {"显卡", "内置", "种子"}
+    subs = {lang: sorted(((k, v) for k, v in d.items() if (len(k) >= 3 or k in short_ok) and k != v),
+                         key=lambda kv: -len(kv[0])) for lang, d in dicts.items()}
+    _I18N.update(ok=True, dicts=dicts, patterns=rules("var PATTERNS", ""), post=rules("var POST", ""), subs=subs)
+    return _I18N
+
+
+def server_text(text: str, lang: str) -> str:
+    """把一条中文消息翻成 en/ja，规则和 i18n.js 的 translate() 一样；翻不了就原样返回。"""
+    t = _load_i18n()
+    if lang not in ("en", "ja") or not t.get("ok") or not text:
+        return text
+    hit = t["dicts"][lang].get(text)
+    if hit is None:
+        piece, used = text, False
+        for rx, count, reps in t["patterns"]:
+            if lang in reps and rx.search(piece):
+                piece, used = rx.sub(reps[lang], piece, count=count), True
+        for k, v in t["subs"][lang]:
+            if k in piece:
+                piece, used = piece.replace(k, v), True
+        hit = piece if used else None
+    if hit is None:
+        return text
+    if lang == "en":
+        for rx, count, reps in t["post"]:
+            if "en" in reps:
+                hit = rx.sub(reps["en"], hit, count=count)
+        hit = hit.rstrip()
+    return hit
+
+
+def api_language(request: Request) -> str:
+    """接口的消息用什么语言：看 Accept-Language，zh 给中文、ja 给日文，其余（包括不写）给英文。"""
+    first = (request.headers.get("accept-language") or "").split(",")[0].strip().lower()
+    return "zh" if first.startswith("zh") else ("ja" if first.startswith("ja") else "en")
+
+
 # 本机程序（语音助手、脚本、编辑器插件）调用 /v1 时不会带 X-Shengfang。放行的条件：
 # 没有 Origin（浏览器发 POST 一定带，不管同站跨站），而且 Content-Type 不是那三种「简单」类型
 # （application/json、text/csv 这些网页想跨站发都得先预检，这里不回 CORS 头，预检必然失败）。
 # Host 校验照旧，挡 DNS 重绑定。
-API_ON = os.environ.get("SHENGFANG_API", "1") != "0"
+API_ON = os.environ.get("SHENGFANG_API", "1") != "0"     # 环境变量设成 0：强制关，界面里也打不开
+API_SETTINGS = ROOT / "api_settings.json"                    # 引擎页「本机接口」开关的状态，默认开
+
+
+def api_enabled() -> bool:
+    if not API_ON:
+        return False
+    try:
+        return bool(json.loads(API_SETTINGS.read_text(encoding="utf-8")).get("enabled", True))
+    except (OSError, ValueError, AttributeError):
+        return True
 
 
 # 浏览器不经预检就能跨站发出的三种类型（CORS 的「简单请求」）。不带类型也不行。
@@ -210,7 +298,7 @@ SIMPLE_TYPES = {"", "application/x-www-form-urlencoded", "multipart/form-data", 
 
 def _local_program(request: Request) -> bool:
     ctype = request.headers.get("content-type", "").split(";")[0].strip().lower()
-    return (API_ON and request.url.path.startswith("/v1/") and request.headers.get("origin") is None
+    return (api_enabled() and request.url.path.startswith("/v1/") and request.headers.get("origin") is None
             and ctype not in SIMPLE_TYPES)
 
 
@@ -221,19 +309,41 @@ async def _bad_input(request: Request, exc: RequestValidationError):
     return JSONResponse({"detail": errs}, status_code=422)
 
 
+async def _translate_error(resp, lang: str):
+    body = b"".join([chunk async for chunk in resp.body_iterator])
+    try:
+        data = json.loads(body)
+    except ValueError:
+        return Response(body, status_code=resp.status_code, headers=dict(resp.headers))
+    if isinstance(data, dict) and isinstance(data.get("detail"), str):
+        data["detail"] = server_text(data["detail"], lang)
+    keep = {k: v for k, v in resp.headers.items() if k.lower() not in ("content-length", "content-type")}
+    return JSONResponse(data, status_code=resp.status_code, headers=keep)
+
+
+def _refuse(request: Request, status: int, msg: str) -> JSONResponse:
+    if request.url.path.startswith("/v1/"):
+        msg = server_text(msg, api_language(request))
+    return JSONResponse({"detail": msg}, status_code=status)
+
+
 @app.middleware("http")
 async def _guard(request: Request, call_next):
     if _hostname(request.headers.get("host", "")) not in LOCAL_HOSTS:
-        return JSONResponse({"detail": "只接受来自本机的访问"}, status_code=403)
+        return _refuse(request, 403, "只接受来自本机的访问")
     origin = request.headers.get("origin")
     if origin is not None and _hostname(urllib.parse.urlsplit(origin).netloc) not in LOCAL_HOSTS:
-        return JSONResponse({"detail": "不接受来自其他网页的请求"}, status_code=403)
-    if request.url.path.startswith("/v1/") and not API_ON:
-        return JSONResponse({"detail": "本机接口已关闭（SHENGFANG_API=0）"}, status_code=404)
+        return _refuse(request, 403, "不接受来自其他网页的请求")
+    if request.url.path.startswith("/v1/") and not api_enabled():
+        return _refuse(request, 404, "本机接口已关闭")
     if request.method not in SAFE_METHODS and request.headers.get(CLIENT_HEADER) != "1" \
             and not _local_program(request):
-        return JSONResponse({"detail": "缺少 X-Shengfang 请求头"}, status_code=403)
+        return _refuse(request, 403, "本机程序调用 /v1 时，POST 要带 application/json 这类 Content-Type，而且不能带 Origin"
+                       if request.url.path.startswith("/v1/") else "缺少 X-Shengfang 请求头")
     resp = await call_next(request)
+    if request.url.path.startswith("/v1/") and resp.status_code >= 400 \
+            and resp.headers.get("content-type", "").startswith("application/json"):
+        resp = await _translate_error(resp, api_language(request))
     # 不许别的网页用 iframe 把声坊嵌进去（点击劫持：iframe 里的页面自己就带 X-Shengfang）
     resp.headers["X-Frame-Options"] = "DENY"
     resp.headers["Content-Security-Policy"] = "frame-ancestors 'none'"
@@ -1105,8 +1215,8 @@ def api_request(text: str, code: str, voice: str) -> TTSRequest:
         return TTSRequest(text=text, lang=tag, voice=v, no_history=True)
     names = [c.get("name") for c in load_characters()][:20]
     raise HTTPException(400, (f"找不到声音「{v}」。" if v else "请在 voice 里写一个角色名。")
-                        + (f"现有角色：{'、'.join(names)}" if names else "先在声坊里把喜欢的声音存成角色。")
-                        + " 全部可用的名字见 GET /v1/voices。")
+                        + (f"现有角色：{'、'.join(names)}。" if names else "先在声坊里把喜欢的声音存成角色。")
+                        + "可用的名字都在 GET /v1/voices 里")
 
 
 def api_runaway(text: str, seconds: float) -> bool:
@@ -1223,6 +1333,25 @@ def api_voices():
             "clones": [{"voice": "ref:" + c["id"], "name": c.get("name", "")} for c in load_clones() if c.get("id")],
             "designs": [{"voice": "cap:" + v[0], "name": v[2], "description": v[4]} for v in VOICE_PRESETS],
             "presets": [s[0] for s in QWEN_SPEAKERS]}
+
+
+class LocalApiSwitch(BaseModel):
+    enabled: bool
+
+
+@app.get("/api/local-api")
+def local_api_state(request: Request):
+    """给引擎页的「本机接口」面板：开没开、是不是被环境变量强制关了、地址。"""
+    port = request.url.port or 7860
+    return {"enabled": api_enabled(), "forced_off": not API_ON, "base": f"http://127.0.0.1:{port}/v1"}
+
+
+@app.post("/api/local-api")
+def local_api_switch(req: LocalApiSwitch, request: Request):
+    if not API_ON:
+        raise HTTPException(409, "启动时设置了 SHENGFANG_API=0，本机接口被强制关闭")
+    write_json(API_SETTINGS, {"enabled": req.enabled})
+    return local_api_state(request)
 
 
 @app.get("/v1/health", tags=["system"])

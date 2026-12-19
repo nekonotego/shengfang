@@ -597,6 +597,13 @@ dialog.drawer::backdrop{background:rgba(0,0,0,.45)}
   <section id="pageEngines" hidden>
     <div class="pg-head"><h1>引擎</h1><span class="pg-sub">每个引擎单独安装；显存只够放一个，切换时另一个会自动关掉</span></div>
     <div id="engList"></div>
+    <label class="box" id="apiBox" style="flex-direction:row;align-items:flex-start;gap:12px;margin:16px 0 0;cursor:pointer">
+      <input type="checkbox" id="apiOn" style="margin-top:2px">
+      <span><span style="display:block;color:var(--text-1);font-size:var(--fs-sm)">本机接口</span>
+      <span>允许这台电脑上的其他程序（语音助手、脚本、编辑器插件）调用声坊的全部功能。网页调用不了。</span>
+      <span style="display:block;margin-top:4px">地址：<code id="apiBase" style="margin-left:4px"></code> · <a href="https://github.com/nekonotego/shengfang/blob/main/docs/api.md" target="_blank" rel="noopener">使用说明</a></span>
+      <span id="apiForced" style="display:block;margin-top:4px" hidden>启动时设置了 SHENGFANG_API=0，接口被强制关闭。</span></span>
+    </label>
     <p class="muted">音效和音乐生成：即将推出。正在挑选许可允许商用的模型。</p>
     <p id="engMsg" class="msg" role="status"></p>
   </section>
@@ -893,6 +900,21 @@ function engCard(e) {
   }
   return d;
 }
+
+/* 引擎页的「本机接口」开关：其他程序能不能通过 /v1 调用声坊 */
+async function refreshLocalApi() {
+  let d;
+  try { d = await api("/api/local-api"); } catch (e) { return; }
+  $("apiOn").checked = d.enabled;
+  $("apiOn").disabled = d.forced_off;
+  $("apiBase").textContent = d.base;
+  $("apiForced").hidden = !d.forced_off;
+}
+$("apiOn").addEventListener("change", async (ev) => {
+  try { await api("/api/local-api", "POST", { enabled: ev.target.checked }); }
+  catch (e) { $("engMsg").textContent = e.message; }
+  refreshLocalApi();
+});
 
 async function refreshEngines(reset) {
   let list;
@@ -1828,7 +1850,7 @@ function setTab(t) {
     if (t === k) nb.setAttribute("aria-current", "page"); else nb.removeAttribute("aria-current");
   }
   if (t === "script") slInit();
-  if (t === "engines") refreshEngines(true);
+  if (t === "engines") { refreshEngines(true); refreshLocalApi(); }
   if (t === "stage") stageInit();
   railHint();
 }
