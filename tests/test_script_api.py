@@ -674,3 +674,35 @@ def test_importing_app_without_serving_leaves_engines_alone(env, monkeypatch):
     app._stop_workers()
     assert posts and all(u.endswith("/shutdown") for u in posts)
     app._serving["on"] = False
+
+
+def test_sbv2_export_writes_style_folders_and_esd_list(env):
+    """Style-Bert-VITS2 学习数据：分组 = 风格文件夹，esd.list 写好，演技标签不进转写。"""
+    app, c, calls = env
+    csv_text = ("id,speaker,text,direction,group\n"
+                "n_001,Mahiru,こんにちは。いい天気ですね。,,\n"
+                "shy_001,Mahiru,[soft giggle] そ、そんなに褒めないでください。,照れて小声で,Shy\n"
+                "shy_002,Mahiru,もう、知りません。,拗ねて,Shy/拗ね\n")
+    r = c.post("/api/script/mahiru-data/import", headers={**H, "X-Filename": "m.csv", "X-Lang": "ja-irodori"},
+               content=csv_text.encode("utf-8"))
+    assert r.status_code == 200, r.text
+    a = char(c, "Mahiru", seed=7)
+    c.post("/api/script", headers=H, json={"file": "mahiru-data", "cast": {"Mahiru": {"character": a}}})
+    c.post("/api/script/mahiru-data/generate", headers=H, json={})
+    j = wait_job(c, "mahiru-data")
+    assert j["done"] == 3 and not j["failed"], j
+
+    r = c.post("/api/script/mahiru-data/export", headers=H, json={"preset": "sbv2", "ui_lang": "en"})
+    assert r.status_code == 200, r.text
+    z = zipfile.ZipFile(io.BytesIO(r.content))
+    names = set(z.namelist())
+    base = "Data/mahiru-data"
+    assert {f"{base}/raw/Neutral/n_001.wav", f"{base}/raw/Shy/shy_001.wav",
+            f"{base}/raw/Shy/shy_002.wav", f"{base}/esd.list"} <= names   # 非 ASCII 的部分去掉
+    esd = z.read(f"{base}/esd.list").decode("utf-8").splitlines()
+    assert esd[0] == "Neutral/n_001.wav|mahiru-data|JP|こんにちは。いい天気ですね。"
+    assert esd[1] == "Shy/shy_001.wav|mahiru-data|JP|そ、そんなに褒めないでください。"   # 标签不进转写
+    data, sr = sf.read(io.BytesIO(z.read(f"{base}/raw/Shy/shy_001.wav")))
+    assert sr == 44100 and data.ndim == 1
+    note = next(n for n in names if n.endswith(".txt") and "manifest" not in n)
+    assert "Style-Bert-VITS2" in z.read(note).decode("utf-8")

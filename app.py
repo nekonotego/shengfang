@@ -2394,6 +2394,12 @@ EXPORT_PRESETS = {
               "label": "Ren'Py", "format": "ogg",
               "note": "Ogg Vorbis / 48 kHz / 单声道，直接放进 game 文件夹：第一种语言在 voice/，其他语言在 tl/<语言>/voice/。"
                       "附带的 shengfang_voice.rpy 打开自动配音，renpy_add_ids.py 给剧本里的台词加上对应的 id。"},
+    # Style-Bert-VITS2 的学习数据：Data/<模型名>/raw/<风格>/<id>.wav + esd.list，
+    # 学出来的模型转成 AIVMX 后可以装进 AivisSpeech（VOICEVOX 兼容）
+    "sbv2": {"rate": 44100, "bits": 16, "mono": True, "lufs": -20.0, "peak": -1.0, "trim": True, "fade_in": 0, "fade_out": 10,
+             "label": "Style-Bert-VITS2 学习数据",
+             "note": "44.1 kHz / 16-bit / 单声道。分组名就是风格名（每个分组一个文件夹，名字用英文字母），没有分组的放进 Neutral。"
+                     "把 Data 文件夹放进 Style-Bert-VITS2，模型名就是 Data 下面的文件夹名。"},
     # 原样：真的什么都不动（首尾静音、淡出也不做）
     "raw": {"rate": 0, "bits": 0, "mono": False, "lufs": None, "peak": -1.0, "trim": False, "fade_in": 0, "fade_out": 0,
             "label": "原样",
@@ -2401,6 +2407,7 @@ EXPORT_PRESETS = {
 }
 
 SUBTYPE = {16: "PCM_16", 24: "PCM_24", 32: "FLOAT"}
+SBV2_LANG = {"ja": "JP", "en": "EN", "zh": "ZH"}   # esd.list 的语言代码
 
 # zip 里的说明文件：按界面语言写（文件名也是）。拿到 zip 的人不一定看得懂中文。
 NOTE_FILE = {"zh": "导出说明.txt", "en": "export-notes.txt", "ja": "書き出し説明.txt"}
@@ -2429,7 +2436,9 @@ NOTE = {
            "音频文件找不到了": "audio file is missing", "听写出来是": "heard as",
            "待生成": "not generated", "需重做": "needs redo", "未选定": "no take picked", "已选定": "picked",
            "已从剧本删除": "removed from script", "没有译文": "no translation", "找不到，跳过": "not found, skipped",
-           "没导出": "not exported"},
+           "没导出": "not exported",
+           "学习：把 Data 文件夹放进 Style-Bert-VITS2 的文件夹，在它的学习页面选模型 {m}，跳过切分和转写（esd.list 已经写好），风格按子文件夹分。": "Training: put the Data folder into your Style-Bert-VITS2 folder, choose model {m} on its training page, and skip slicing and transcription (esd.list is already written). Split styles by subfolder.",
+           "装进 AivisSpeech / VOICEVOX：学好的模型先转成 ONNX，再用 AIVM Generator 做成 .aivmx。AivisSpeech Engine 只说日语。": "Into AivisSpeech / VOICEVOX: convert the trained model to ONNX, then make an .aivmx with AIVM Generator. AivisSpeech Engine speaks Japanese only."},
     "ja": {
            "导入 UE5：在编辑器里用「工具 > 执行 Python 脚本」运行 unreal_import.py。它会导入音频，为每个角色建 DialogueVoice、每句建 DialogueWave，其他语言放进 L10N 文件夹作为本地化资源。重新导出后再运行一次就会更新。": "UE5 への取り込み：エディタの「ツール > Python スクリプトを実行」で unreal_import.py を実行します。音声を取り込み、キャラごとに DialogueVoice、台詞ごとに DialogueWave を作り、他の言語は L10N フォルダにローカライズ素材として置きます。書き出し直したらもう一度実行すれば更新されます。",
            "放进 Ren'Py：把 game 文件夹的内容合并进你游戏的 game 文件夹。shengfang_voice.rpy 打开自动配音：Ren'Py 播放一句台词时会找以它的 id 命名的语音。": "Ren'Py への組み込み：game フォルダの中身をゲームの game フォルダにまとめます。shengfang_voice.rpy で自動ボイスが有効になり、台詞を表示するときにその id の名前のボイスを再生します。",
@@ -2454,12 +2463,16 @@ NOTE = {
            "音频文件找不到了": "音声ファイルが見つかりません", "听写出来是": "聞き取り結果",
            "待生成": "未生成", "需重做": "要再生成", "未选定": "未決定", "已选定": "決定済み",
            "已从剧本删除": "台本から削除", "没有译文": "訳文なし", "找不到，跳过": "見つからないためスキップ",
-           "没导出": "書き出していません"},
+           "没导出": "書き出していません",
+           "学习：把 Data 文件夹放进 Style-Bert-VITS2 的文件夹，在它的学习页面选模型 {m}，跳过切分和转写（esd.list 已经写好），风格按子文件夹分。": "学習：Data フォルダを Style-Bert-VITS2 のフォルダに置き、学習ページでモデル {m} を選んで、スライスと書き起こしは飛ばします（esd.list は作成済み）。スタイルはサブフォルダごとに分けます。",
+           "装进 AivisSpeech / VOICEVOX：学好的模型先转成 ONNX，再用 AIVM Generator 做成 .aivmx。AivisSpeech Engine 只说日语。": "AivisSpeech / VOICEVOX へ：学習したモデルを ONNX に変換し、AIVM Generator で .aivmx にします。AivisSpeech Engine は日本語のみ対応です。"},
 }
 PRESET_TEXT = {   # 预设的名字和说明（界面那边由 i18n.js 翻，zip 说明在这里翻）
     "en": {
            "Ogg Vorbis / 48 kHz / 单声道，直接放进 game 文件夹：第一种语言在 voice/，其他语言在 tl/<语言>/voice/。附带的 shengfang_voice.rpy 打开自动配音，renpy_add_ids.py 给剧本里的台词加上对应的 id。": "Ogg Vorbis / 48 kHz / mono, laid out for the game folder: the first language in voice/, the others in tl/<language>/voice/. shengfang_voice.rpy turns on automatic voice and renpy_add_ids.py adds the matching ids to your script.",
 "原样": "As is",
+           "Style-Bert-VITS2 学习数据": "Style-Bert-VITS2 training data",
+           "44.1 kHz / 16-bit / 单声道。分组名就是风格名（每个分组一个文件夹，名字用英文字母），没有分组的放进 Neutral。把 Data 文件夹放进 Style-Bert-VITS2，模型名就是 Data 下面的文件夹名。": "44.1 kHz / 16-bit / mono. Each group becomes a style (one folder per group; name groups with ASCII letters); lines without a group go into Neutral. Put the Data folder into Style-Bert-VITS2; the model name is the folder under Data.",
            "48 kHz / 16-bit PCM / 单声道。要做 3D 衰减就必须单声道，立体声素材 UE 不会空间化。":
                "48 kHz / 16-bit PCM / mono. 3D attenuation needs mono; UE won't spatialise stereo assets.",
            "48 kHz / 16-bit PCM / 单声道。": "48 kHz / 16-bit PCM / mono.",
@@ -2470,6 +2483,8 @@ PRESET_TEXT = {   # 预设的名字和说明（界面那边由 i18n.js 翻，zip
     "ja": {
            "Ogg Vorbis / 48 kHz / 单声道，直接放进 game 文件夹：第一种语言在 voice/，其他语言在 tl/<语言>/voice/。附带的 shengfang_voice.rpy 打开自动配音，renpy_add_ids.py 给剧本里的台词加上对应的 id。": "Ogg Vorbis / 48 kHz / モノラル。game フォルダにそのまま置ける構成です：最初の言語は voice/、他の言語は tl/<言語>/voice/。shengfang_voice.rpy で自動ボイスを有効にし、renpy_add_ids.py で台本の台詞に対応する id を付けます。",
 "原样": "そのまま",
+           "Style-Bert-VITS2 学习数据": "Style-Bert-VITS2 学習データ",
+           "44.1 kHz / 16-bit / 单声道。分组名就是风格名（每个分组一个文件夹，名字用英文字母），没有分组的放进 Neutral。把 Data 文件夹放进 Style-Bert-VITS2，模型名就是 Data 下面的文件夹名。": "44.1 kHz / 16-bit / モノラル。グループ名がそのままスタイル名になります（グループごとに 1 フォルダ、名前は英字で）。グループのない行は Neutral に入ります。Data フォルダを Style-Bert-VITS2 に置けば、Data の下のフォルダ名がモデル名です。",
            "48 kHz / 16-bit PCM / 单声道。要做 3D 衰减就必须单声道，立体声素材 UE 不会空间化。":
                "48 kHz / 16-bit PCM / モノラル。3D の距離減衰にはモノラルが必要で、ステレオ素材は UE で立体化されません。",
            "48 kHz / 16-bit PCM / 单声道。": "48 kHz / 16-bit PCM / モノラル。",
@@ -3717,6 +3732,10 @@ def export_script(name: str, req: ScriptExportRequest):
     multi = len(langs) > 1
     fmt = pre.get("format", "wav")
     renpy = req.preset == "renpy"
+    sbv2 = req.preset == "sbv2"
+    # Style-Bert-VITS2 的模型名和风格名会变成文件夹名和 Python 字典的键：只用 ASCII 最稳
+    sbv2_model = re.sub(r"[^A-Za-z0-9_-]+", "_", lib.get("file") or "").strip("_") or "shengfang_voice"
+    esd = []
     native = lib["languages"][0] if lib["languages"][0] in langs else langs[0]   # UE 的原语言 / Ren'Py 的 voice/
     ids = {}                                   # Ren'Py：台词 ID -> (renpy id, 原语言原文)
     align_installed = bool(req.subtitles and worker_installed("align"))
@@ -3747,6 +3766,13 @@ def export_script(name: str, req: ScriptExportRequest):
                 stem = renpy_id(stem)
                 folder = "game/voice" if L == native else f"game/tl/{RENPY_LANG.get(L, L)}/voice"
                 ids[ln["id"]] = (stem, check_text(ln["langs"].get(lib["languages"][0], per)["text"]))
+            if sbv2:
+                style = re.sub(r"[^A-Za-z0-9_-]+", "_", ln.get("group") or "").strip("_") or "Neutral"
+                if multi:
+                    style = f"{style}_{L}"
+                folder = f"Data/{sbv2_model}/raw/{style}"
+                esd.append(f"{style}/{stem}.{fmt}|{sbv2_model}|{SBV2_LANG.get(L, L.upper())}|"
+                           + check_text(per["text"]).replace("|", " "))
             arc = f"{folder}/{stem}.{fmt}" if folder else f"{stem}.{fmt}"
             if arc.lower() in used:           # Windows 不分大小写：Hero_001 和 hero_001 解压会互相覆盖
                 skipped.append(f"{ln['id']}：导出名 {arc} 和 {used[arc.lower()]} 撞了（Windows 不分大小写）")
@@ -3797,6 +3823,12 @@ def export_script(name: str, req: ScriptExportRequest):
             extra = [nt(ul, "导入 UE5：在编辑器里用「工具 > 执行 Python 脚本」运行 unreal_import.py。"
                                                     "它会导入音频，为每个角色建 DialogueVoice、每句建 DialogueWave，"
                                                     "其他语言放进 L10N 文件夹作为本地化资源。重新导出后再运行一次就会更新。")]
+        if sbv2:
+            z.writestr(f"Data/{sbv2_model}/esd.list", "\n".join(esd) + "\n")
+            extra = [nt(ul, "学习：把 Data 文件夹放进 Style-Bert-VITS2 的文件夹，在它的学习页面选模型 {m}，"
+                            "跳过切分和转写（esd.list 已经写好），风格按子文件夹分。", m=sbv2_model),
+                     nt(ul, "装进 AivisSpeech / VOICEVOX：学好的模型先转成 ONNX，再用 AIVM Generator 做成 .aivmx。"
+                            "AivisSpeech Engine 只说日语。")]
         if renpy:
             ib = io.StringIO()
             iw = csv.writer(ib, lineterminator="\n")
