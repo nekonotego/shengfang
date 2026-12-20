@@ -39,6 +39,9 @@ torch.nn.parallel.DistributedDataParallel = OneGPU
 torch.nn.parallel.distributed.DistributedDataParallel = OneGPU
 
 if __name__ == "__main__":
+    import os
+
+    sys.path.insert(0, os.getcwd())        # 训练脚本 import 的 default_style 等模块在 sbv2/ 里
     script = sys.argv[1]
     sys.argv = sys.argv[1:]
     runpy.run_path(script, run_name="__main__")

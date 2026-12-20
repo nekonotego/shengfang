@@ -20,6 +20,8 @@ import time
 from pathlib import Path
 
 EPOCH_RE = re.compile(r"====> Epoch: (\d+), step: (\d+)")
+# preprocess_all.py 某一步失败时只打日志、照样返回 0，得自己从输出里认出来
+STEP_FAILED_RE = re.compile(r"Step \d+: \w+ failed")
 
 
 class Runner:
@@ -38,17 +40,25 @@ class Runner:
 
     def run(self, cmd: list[str], watch_epochs: bool = False) -> None:
         print("$ " + " ".join(cmd), flush=True)
-        env = dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
+        # PyTorch 2.6 起 torch.load 默认只收纯权重；风格那一步用的说话人模型（pyannote）是老格式的
+        # 完整存档，来自 Style-Bert-VITS2 指定的仓库，所以照旧允许。
+        env = dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1",
+                   TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD="1")
+        failed = []
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                 encoding="utf-8", errors="replace", env=env)
         for line in proc.stdout:
             sys.stdout.write(line)
             sys.stdout.flush()
+            if STEP_FAILED_RE.search(line):
+                failed.append(STEP_FAILED_RE.search(line).group(0))
             m = EPOCH_RE.search(line) if watch_epochs else None
             if m:
                 self.save(epoch=int(m.group(1)))
         if proc.wait() != 0:
             raise RuntimeError(f"{Path(cmd[1]).name} 失败了（返回 {proc.returncode}），详情见日志")
+        if failed:
+            raise RuntimeError(f"{Path(cmd[1]).name}：{failed[0]}，详情见日志")
 
     def main(self) -> int:
         a = self.a
