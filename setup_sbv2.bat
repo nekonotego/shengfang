@@ -59,6 +59,8 @@ rem that Style-Bert-VITS2 2.7 was written for (its preprocessing imports the gra
 echo faster-whisper==1.1.1>> "%TEMP%\sf-sbv2-overrides.txt"
 echo transformers^>=4.40,^<4.50>> "%TEMP%\sf-sbv2-overrides.txt"
 echo gradio^>=4.32,^<5>> "%TEMP%\sf-sbv2-overrides.txt"
+rem pyopenjtalk (Japanese readings) still imports pkg_resources, which setuptools 81+ removed.
+echo setuptools^<81>> "%TEMP%\sf-sbv2-overrides.txt"
 call "%~dp0_torch.bat" ".venv\Scripts\python.exe"
 if errorlevel 1 goto :fail
 uv pip install --python ".venv\Scripts\python.exe" -r requirements.txt aivmlib --override "%TEMP%\sf-sbv2-overrides.txt" --extra-index-url %TORCH_INDEX% --index-strategy unsafe-best-match
