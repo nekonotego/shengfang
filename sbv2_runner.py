@@ -72,8 +72,11 @@ class Runner:
                 cfg.write_text(yaml.dump(y, allow_unicode=True), encoding="utf-8")
 
             self.save(phase="训练", step=2)
-            self.run([self.py, "train_ms_jp_extra.py", "--config", str(data / "config.json"),
-                      "--model", str(data), "--no_progress_bar"], watch_epochs=True)
+            train = ["train_ms_jp_extra.py", "--config", str(data / "config.json"),
+                     "--model", str(data), "--no_progress_bar"]
+            if sys.platform == "win32":    # Windows 的 PyTorch 建不出 gloo：单卡改走 sbv2_onegpu.py
+                train = [str(Path(__file__).with_name("sbv2_onegpu.py"))] + train
+            self.run([self.py] + train, watch_epochs=True)
 
             self.save(phase="转成 ONNX，打包 .aivmx", step=3)
             assets = Path("model_assets") / a.model
