@@ -902,3 +902,21 @@ def test_mcp_connector_speaks_mcp_and_drives_the_line_library(env):
     finally:
         server.should_exit = True
         th.join(timeout=5)
+
+
+def test_connect_to_claude_writes_every_claude_config_found(env, monkeypatch, tmp_path):
+    """商店版和普通版的设置文件夹都在时，两边都写上。"""
+    app, c, calls = env
+    store = tmp_path / "Packages" / "Claude_x" / "LocalCache" / "Roaming" / "Claude" / "claude_desktop_config.json"
+    plain = tmp_path / "Roaming" / "Claude" / "claude_desktop_config.json"
+    gone = tmp_path / "Nowhere" / "Claude" / "claude_desktop_config.json"
+    store.parent.mkdir(parents=True)
+    plain.parent.mkdir(parents=True)
+    plain.write_text(json.dumps({"mcpServers": {"obsidian": {"command": "o"}}}), encoding="utf-8")
+    monkeypatch.setattr(app, "claude_config_paths", lambda: [store, plain, gone])
+    assert c.get("/api/claude").json()["found"] is True
+    r = c.post("/api/claude/connect", headers=H, json={}).json()
+    assert r["connected"] is True and str(store) in r["config"] and str(plain) in r["config"]
+    assert "shengfang" in json.loads(store.read_text(encoding="utf-8"))["mcpServers"]
+    both = json.loads(plain.read_text(encoding="utf-8"))["mcpServers"]
+    assert set(both) == {"obsidian", "shengfang"} and not gone.parent.exists()

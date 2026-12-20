@@ -3085,33 +3085,73 @@ def list_scripts():
 # 把 shengfang_mcp.py 写进 Claude 桌面版的 claude_desktop_config.json（mcpServers.shengfang），
 # Claude 就能通过它调用声坊的接口。只改自己那一项，别的连接器原样保留，改之前留一份备份。
 
-def claude_config_path() -> Path | None:
+def claude_config_paths() -> list[Path]:
+    """Claude 桌面版可能读的设置文件，按可能性排。
+
+    Windows 商店版（MSIX）把 AppData\\Roaming 重定向到自己的包目录
+    （%LOCALAPPDATA%\\Packages\\Claude_*\\LocalCache\\Roaming\\Claude），普通安装版用 %APPDATA%\\Claude。
+    两种都可能有，所以两边都找；APPDATA 没设置时按用户目录推出来。"""
     override = os.environ.get("SHENGFANG_CLAUDE_CONFIG")
     if override:
-        return Path(override)
-    base = os.environ.get("APPDATA") if os.name == "nt" else (
-        str(Path.home() / "Library" / "Application Support") if sys.platform == "darwin" else None)
-    return Path(base) / "Claude" / "claude_desktop_config.json" if base else None
+        return [Path(override)]
+    name = "claude_desktop_config.json"
+    if sys.platform == "darwin":
+        return [Path.home() / "Library" / "Application Support" / "Claude" / name]
+    if os.name != "nt":
+        return []
+    home = Path(os.environ.get("USERPROFILE") or Path.home())
+    roaming = Path(os.environ.get("APPDATA") or home / "AppData" / "Roaming")
+    local = Path(os.environ.get("LOCALAPPDATA") or home / "AppData" / "Local")
+    out = sorted((local / "Packages").glob("Claude_*/LocalCache/Roaming/Claude"), key=lambda d: d.as_posix())
+    return [d / name for d in out] + [roaming / "Claude" / name]
+
+
+def claude_config_path() -> Path | None:
+    found = [p for p in claude_config_paths() if p.parent.is_dir()]
+    return found[0] if found else None
 
 
 def mcp_python() -> str:
-    """用声坊自己的 Python 跑连接器（只用标准库）；pythonw 没有控制台输入输出，换成同目录的 python。"""
+    """用声坊自己的 Python 跑连接器（只用标准库）；pythonw 没有控制台输入输出，换成同目录的 python。
+    打包成 Shengfang.exe 时 sys.executable 是 exe 本身，那就找声坊自带环境里的 python。"""
     exe = Path(sys.executable)
+    if exe.suffix.lower() == ".exe" and not exe.name.lower().startswith("python"):
+        for cand in (ROOT / ".venv" / "Scripts" / "python.exe", ROOT / ".venv-align" / "Scripts" / "python.exe"):
+            if cand.exists():
+                return str(cand)
+        found = shutil.which("python") or shutil.which("py")
+        if found:
+            return found
     if exe.name.lower() == "pythonw.exe" and (exe.parent / "python.exe").exists():
         exe = exe.parent / "python.exe"
     return str(exe)
 
 
+def _read_cfg(p: Path):
+    if not p.is_file():
+        return {}, ""
+    raw = p.read_text(encoding="utf-8")
+    try:
+        cfg = json.loads(raw) if raw.strip() else {}
+    except ValueError:
+        raise HTTPException(400, f"{p} 不是有效的 JSON，没敢改它。修好或删掉它再试。")
+    if not isinstance(cfg, dict):
+        raise HTTPException(400, f"{p} 的格式不对，没敢改它")
+    return cfg, raw
+
+
 def claude_state() -> dict:
-    p = claude_config_path()
-    found = bool(p) and p.parent.is_dir()
-    entry = None
-    if found and p.is_file():
+    dirs = [p for p in claude_config_paths() if p.parent.is_dir()]
+    connected = []
+    for p in dirs:
         try:
-            entry = (json.loads(p.read_text(encoding="utf-8")).get("mcpServers") or {}).get("shengfang")
+            if ((json.loads(p.read_text(encoding="utf-8")).get("mcpServers") or {}).get("shengfang")):
+                connected.append(str(p))
         except (OSError, ValueError, AttributeError):
-            entry = None
-    return {"found": found, "connected": bool(entry), "config": str(p) if p else ""}
+            pass
+    return {"found": bool(dirs), "connected": bool(connected),
+            "config": "；".join(connected or [str(p) for p in dirs]),
+            "checked": [str(p.parent) for p in claude_config_paths()]}
 
 
 @app.get("/api/claude")
@@ -3121,25 +3161,22 @@ def claude_get():
 
 @app.post("/api/claude/connect")
 def claude_connect():
-    p = claude_config_path()
-    if not p or not p.parent.is_dir():
-        raise HTTPException(400, "没找到 Claude 桌面版的设置文件夹：先装 Claude 桌面版、打开一次，再来连接")
-    cfg = {}
-    if p.is_file():
-        raw = p.read_text(encoding="utf-8")
-        try:
-            cfg = json.loads(raw) if raw.strip() else {}
-        except ValueError:
-            raise HTTPException(400, f"{p.name} 不是有效的 JSON，没敢改它。修好或删掉它再试。")
-        if not isinstance(cfg, dict):
-            raise HTTPException(400, f"{p.name} 的格式不对，没敢改它")
-        p.with_name(p.name + ".bak").write_text(raw, encoding="utf-8")
-    servers = cfg.get("mcpServers") if isinstance(cfg.get("mcpServers"), dict) else {}
-    servers["shengfang"] = {"command": mcp_python(), "args": [str(ROOT / "shengfang_mcp.py")]}
-    cfg["mcpServers"] = servers
-    tmp = p.with_name(p.name + ".tmp")
-    tmp.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(tmp, p)
+    """写进每一份找得到的 Claude 设置（商店版和普通版可能同时在）：只改 shengfang 这一项，先留 .bak。"""
+    dirs = [p for p in claude_config_paths() if p.parent.is_dir()]
+    if not dirs:
+        raise HTTPException(400, "没找到 Claude 桌面版的设置文件夹（查了："
+                            + "、".join(str(p.parent) for p in claude_config_paths()) + "）。先打开一次 Claude 桌面版再来连接")
+    loaded = [(p, *_read_cfg(p)) for p in dirs]          # 先全读一遍：有一份是坏的就一份都不改
+    entry = {"command": mcp_python(), "args": [str(ROOT / "shengfang_mcp.py")]}
+    for p, cfg, raw in loaded:
+        if raw:
+            p.with_name(p.name + ".bak").write_text(raw, encoding="utf-8")
+        servers = cfg.get("mcpServers") if isinstance(cfg.get("mcpServers"), dict) else {}
+        servers["shengfang"] = entry
+        cfg["mcpServers"] = servers
+        tmp = p.with_name(p.name + ".tmp")
+        tmp.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, p)
     return claude_state()
 
 

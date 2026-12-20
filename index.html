@@ -951,7 +951,7 @@ async function refreshClaude() {
   let d;
   try { d = await api("/api/claude"); } catch (e) { return; }
   $("claudeConnect").textContent = d.connected ? "重新连接" : "连接到 Claude";
-  $("claudeState").textContent = d.connected ? "已连接（" + d.config + "）" : (d.found ? "还没连接" : "没找到 Claude 桌面版的设置文件夹：先装 Claude 桌面版");
+  $("claudeState").textContent = d.connected ? "已连接（" + d.config + "）" : (d.found ? "还没连接" : "没找到 Claude 桌面版的设置文件夹（查了：" + (d.checked || []).join("、") + "）");
   $("claudeConnect").disabled = !d.found;
 }
 $("claudeConnect").onclick = async () => {
