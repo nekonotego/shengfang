@@ -798,6 +798,7 @@ def test_train_exports_data_runs_the_steps_and_leaves_an_aivmx(env, monkeypatch,
     sb = app.SBV2_DIR
     (sb / ".venv" / "bin").mkdir(parents=True)
     os.symlink(sys.executable, sb / ".venv" / "bin" / "python")
+    (sb / ".shengfang-setup-ok").write_text("ok")
     for name, code in FAKE_SBV2.items():
         (sb / name).write_text(code, encoding="utf-8")
     shutil.copy(os.path.join(HERE, "sbv2_runner.py"), app.ROOT / "sbv2_runner.py")

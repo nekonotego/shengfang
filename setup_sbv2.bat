@@ -43,6 +43,7 @@ git reset --quiet --hard
 git checkout --quiet d8148f3090ee5038ca7b4e4b327116c64467f952
 if errorlevel 1 goto :fail
 
+if exist .shengfang-setup-ok del .shengfang-setup-ok
 if not exist ".venv\Scripts\python.exe" (
   uv venv --python %SF_PY% .venv
   if errorlevel 1 goto :fail
@@ -51,6 +52,9 @@ rem Its requirements ask for torch below 2.4, which cannot run on RTX 50-series 
 rem Use the same PyTorch as Shengfang's engines (CUDA 12.8) instead.
 echo torch==%SF_TORCH%> "%TEMP%\sf-sbv2-overrides.txt"
 echo torchaudio==%SF_TORCH%>> "%TEMP%\sf-sbv2-overrides.txt"
+rem av 10 (asked for by faster-whisper, used only for transcription, which Shengfang does not need)
+rem has no Windows wheel for Python 3.10 and fails to compile; a newer av works the same here.
+echo av==12.3.0>> "%TEMP%\sf-sbv2-overrides.txt"
 call "%~dp0_torch.bat" ".venv\Scripts\python.exe"
 if errorlevel 1 goto :fail
 uv pip install --python ".venv\Scripts\python.exe" -r requirements.txt aivmlib --override "%TEMP%\sf-sbv2-overrides.txt" --extra-index-url %TORCH_INDEX% --index-strategy unsafe-best-match
@@ -61,6 +65,8 @@ if errorlevel 1 goto :fail
 echo Downloading the pretrained models ...
 ".venv\Scripts\python.exe" initialize.py --skip_default_models
 if errorlevel 1 goto :fail
+rem Shengfang only offers training once this marker exists (a half-finished setup leaves none).
+echo ok> .shengfang-setup-ok
 cd ..
 
 echo.

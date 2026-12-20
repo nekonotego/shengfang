@@ -3194,7 +3194,8 @@ def training_running() -> bool:
 
 
 def sbv2_installed() -> bool:
-    return bool(venv_python(SBV2_DIR / ".venv")) and (SBV2_DIR / "train_ms_jp_extra.py").is_file()
+    # setup_sbv2.bat 最后一步才写这个标记：装到一半失败的环境不算装好
+    return bool(venv_python(SBV2_DIR / ".venv")) and (SBV2_DIR / ".shengfang-setup-ok").is_file()
 
 
 def train_state() -> dict:
