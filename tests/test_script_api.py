@@ -21,7 +21,7 @@ H = {"X-Shengfang": "1"}
 
 @pytest.fixture()
 def env(tmp_path, monkeypatch):
-    for f in ("app.py", "script_lib.py", "audio_post.py", "subs.py", "index.html", "i18n.js",
+    for f in ("app.py", "script_lib.py", "audio_post.py", "subs.py", "voice_check.py", "index.html", "i18n.js",
               "unreal_import.py", "renpy_add_ids.py"):
         shutil.copy(os.path.join(HERE, f), tmp_path / f)
     (tmp_path / "outputs").mkdir()
@@ -737,3 +737,168 @@ def test_sbv2_export_leaves_out_misread_and_too_short_lines(env):
     assert z.read("Data/d/esd.list").decode("utf-8").strip() == "Neutral/a_001.wav|d|JP|おはようございます。"
     note = z.read("导出说明.txt").decode("utf-8")
     assert "a_002" in note and "念错" in note and "a_003" in note
+
+
+def test_sbv2_needs_a_fixed_voice_and_leaves_out_lines_whose_voice_drifted(env):
+    """学习数据只能是同一个声音：没定声的角色不让导出；音高跑偏的句子挑出来、不放进去。"""
+    app, c, calls = env
+    rows = "".join(f"n_{i:03d},M,今日は{i}回目の練習です。,Neutral\n" for i in range(1, 9))
+    c.post("/api/script/v/import", headers={**H, "X-Filename": "v.csv", "X-Lang": "ja-irodori"},
+           content=("id,speaker,text,group\n" + rows).encode("utf-8"))
+    designed = char(c, "M", voice="design", lang="ja-qwen", seed=5)          # 描述型、没定声
+    c.post("/api/script", headers=H, json={"file": "v", "cast": {"M": {"character": designed}}})
+    c.post("/api/script/v/generate", headers=H, json={})
+    wait_job(c, "v")
+    r = c.post("/api/script/v/export", headers=H, json={"preset": "sbv2"})
+    assert r.status_code == 400 and "定声" in r.json()["detail"]
+
+    fixed = char(c, "M2", voice="ref:abc", seed=5)
+    c.post("/api/script", headers=H, json={"file": "v", "cast": {"M": {"character": fixed}}})
+    c.post("/api/script/v/generate", headers=H, json={})
+    wait_job(c, "v")
+    assert c.get("/api/script/v/consistency").json()["outliers"] == []
+    lib = app.load_script("v")                       # n_004 换成高了将近一个八度的声音
+    take = next(ln for ln in lib["lines"] if ln["id"] == "n_004")["takes"]["ja"][0]
+    sr = 24000
+    t = np.arange(sr) / sr
+    sf.write(str(app.OUT / take["file"]), (0.2 * np.sin(2 * np.pi * 400 * t)).astype("float32"), sr)
+    rep = c.get("/api/script/v/consistency").json()
+    assert rep["checked"] == 8 and [o["id"] for o in rep["outliers"]] == ["n_004"]
+    assert "音高高了" in rep["outliers"][0]["reason"]
+    z = zipfile.ZipFile(io.BytesIO(c.post("/api/script/v/export", headers=H, json={"preset": "sbv2"}).content))
+    wavs = [n for n in z.namelist() if n.endswith(".wav")]
+    assert len(wavs) == 7 and "Data/v/raw/Neutral/n_004.wav" not in wavs
+    assert "n_004" in z.read("导出说明.txt").decode("utf-8")
+
+
+FAKE_SBV2 = {
+    "preprocess_all.py": "import sys; print('preprocess', sys.argv[1:])\n",
+    "train_ms_jp_extra.py": (
+        "import pathlib, sys\n"
+        "m = pathlib.Path(sys.argv[sys.argv.index('--model') + 1]).name\n"
+        "for e in (1, 2, 3):\n"
+        "    print(f'====> Epoch: {e}, step: {e * 10}', flush=True)\n"
+        "d = pathlib.Path('model_assets') / m\n"
+        "d.mkdir(parents=True, exist_ok=True)\n"
+        "(d / f'{m}_e3_s30.safetensors').write_bytes(b'weights')\n"),
+    "convert_onnx.py": (
+        "import pathlib, sys\n"
+        "p = pathlib.Path(sys.argv[sys.argv.index('--model') + 1])\n"
+        "p.with_suffix('.aivmx').write_bytes(b'AIVMX')\n"),
+}
+
+
+def test_train_exports_data_runs_the_steps_and_leaves_an_aivmx(env, monkeypatch, tmp_path):
+    """训练：台词库导出成学习数据放进 sbv2/Data，后台跑预处理、训练、转换，最后有一个 .aivmx。"""
+    app, c, calls = env
+    r = c.get("/api/train").json()
+    assert r["installed"] is False and r["running"] is False
+    assert c.post("/api/train", headers=H, json={"library": "x"}).status_code == 400
+
+    sb = app.SBV2_DIR
+    (sb / ".venv" / "bin").mkdir(parents=True)
+    os.symlink(sys.executable, sb / ".venv" / "bin" / "python")
+    for name, code in FAKE_SBV2.items():
+        (sb / name).write_text(code, encoding="utf-8")
+    shutil.copy(os.path.join(HERE, "sbv2_runner.py"), app.ROOT / "sbv2_runner.py")
+    monkeypatch.setenv("APPDATA", str(tmp_path / "appdata"))
+    (tmp_path / "appdata" / "AivisSpeech-Engine").mkdir(parents=True)
+
+    rows = "".join(f"l_{i:03d},M,これは{i}番目の文です。,Neutral\n" for i in range(1, 26))
+    c.post("/api/script/voice1/import", headers={**H, "X-Filename": "v.csv", "X-Lang": "ja-irodori"},
+           content=("id,speaker,text,group\n" + rows).encode("utf-8"))
+    c.post("/api/script", headers=H, json={"file": "voice1", "cast": {"M": {"character": char(c, "M")}}})
+    c.post("/api/script/voice1/generate", headers=H, json={})
+    wait_job(c, "voice1")
+
+    r = c.post("/api/train", headers=H, json={"library": "voice1", "epochs": 3})
+    assert r.status_code == 200, r.text
+    assert r.json()["model"] == "voice1" and r.json()["lines"] == 25
+    assert (sb / "Data" / "voice1" / "esd.list").is_file()
+    for _ in range(300):
+        st = c.get("/api/train").json()
+        if not st["running"]:
+            break
+        time.sleep(0.05)
+    job = st["job"]
+    assert job.get("done") and not job.get("error"), st
+    assert job["epoch"] == 3 and job["phase"] == "完成"
+    assert open(job["result"], "rb").read() == b"AIVMX"
+    assert job["installed_to"].endswith(os.path.join("AivisSpeech-Engine", "Models", "voice1.aivmx"))
+    assert "Epoch: 3" in st["log"]
+    # 训练时引擎不能启动（显卡被占）：这里训练已结束，正常
+    assert app.training_running() is False
+
+
+def test_connect_to_claude_adds_the_connector_and_keeps_other_servers(env, monkeypatch, tmp_path):
+    app, c, calls = env
+    cfg = tmp_path / "Claude" / "claude_desktop_config.json"
+    monkeypatch.setenv("SHENGFANG_CLAUDE_CONFIG", str(cfg))
+    assert c.get("/api/claude").json()["found"] is False
+    cfg.parent.mkdir()
+    cfg.write_text(json.dumps({"mcpServers": {"other": {"command": "x"}}, "theme": "dark"}), encoding="utf-8")
+    r = c.post("/api/claude/connect", headers=H, json={})
+    assert r.status_code == 200 and r.json()["connected"] is True
+    d = json.loads(cfg.read_text(encoding="utf-8"))
+    assert d["theme"] == "dark" and d["mcpServers"]["other"] == {"command": "x"}
+    assert d["mcpServers"]["shengfang"]["args"][0].endswith("shengfang_mcp.py")
+    assert json.loads(cfg.with_name(cfg.name + ".bak").read_text(encoding="utf-8"))["theme"] == "dark"
+    cfg.write_text("{broken", encoding="utf-8")                     # 坏掉的设置文件：不改它
+    assert c.post("/api/claude/connect", headers=H, json={}).status_code == 400
+    assert cfg.read_text(encoding="utf-8") == "{broken"
+
+
+def test_mcp_connector_speaks_mcp_and_drives_the_line_library(env):
+    """连接器：MCP 握手和工具列表走 stdio；工具调用打到正在运行的声坊。"""
+    import socket
+    import subprocess
+    import threading
+
+    import uvicorn
+
+    app, c, calls = env
+    shutil.copy(os.path.join(HERE, "shengfang_mcp.py"), app.ROOT / "shengfang_mcp.py")
+    msgs = [{"jsonrpc": "2.0", "id": 1, "method": "initialize",
+             "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}},
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}]
+    p = subprocess.run([sys.executable, str(app.ROOT / "shengfang_mcp.py")], input="\n".join(json.dumps(m) for m in msgs) + "\n",
+                       capture_output=True, text=True, encoding="utf-8", timeout=30)
+    out = [json.loads(x) for x in p.stdout.splitlines()]
+    assert [o["id"] for o in out] == [1, 2]                         # 通知没有回复
+    assert out[0]["result"]["serverInfo"]["name"] == "shengfang"
+    names = {t["name"] for t in out[1]["result"]["tools"]}
+    assert {"speak", "fix_voice", "voice_check", "train_start", "library_generate"} <= names
+
+    port = next(pt for pt in range(7860, 7880)
+                if socket.socket().connect_ex(("127.0.0.1", pt)) != 0)
+    server = uvicorn.Server(uvicorn.Config(app.app, host="127.0.0.1", port=port, log_level="error"))
+    th = threading.Thread(target=server.run, daemon=True)
+    th.start()
+    try:
+        for _ in range(100):
+            if server.started:
+                break
+            time.sleep(0.05)
+        sys.path.insert(0, str(app.ROOT))
+        import shengfang_mcp as m
+        m._base["url"] = f"http://127.0.0.1:{port}"
+        call = lambda tool, **a: m.handle({"jsonrpc": "2.0", "id": 9, "method": "tools/call",
+                                           "params": {"name": tool, "arguments": a}})
+        r = call("library_import", library="mc", engine="ja-irodori",
+                 content="id,speaker,text,group\na_001,M,おはよう。,Neutral\na_002,M,こんばんは。,Neutral\n")
+        assert not r["isError"], r
+        cid = json.loads(call("save_character", name="M", lang="ja-irodori", voice="ref:x", seed=3)["content"][0]["text"])["id"]
+        assert not call("library_cast", library="mc", speaker="M", character_id=cid)["isError"]
+        r = call("library_generate", library="mc")
+        assert not r["isError"] and json.loads(r["content"][0]["text"])["job"]["done"] == 2
+        lib = json.loads(call("library", library="mc")["content"][0]["text"])
+        assert [ln["id"] for ln in lib["lines"]] == ["a_001", "a_002"]
+        assert json.loads(call("voice_check", library="mc")["content"][0]["text"])["checked"] == 2
+        r = call("export", library="mc", preset="raw")
+        assert not r["isError"] and json.loads(r["content"][0]["text"])["zip"].endswith(".zip")
+        r = call("fix_voice", character_id="nope", file="none.wav")
+        assert r["isError"]                                          # 错误回给 Claude，连接不断
+    finally:
+        server.should_exit = True
+        th.join(timeout=5)

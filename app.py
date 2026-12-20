@@ -64,6 +64,7 @@ AIVIS_LANG = "ja-aivis"
 
 IRODORI = ROOT / "irodori"
 COSY = ROOT / "cosyvoice"
+SBV2_DIR = ROOT / "sbv2"                 # Style-Bert-VITS2：训练声音模型用（setup_sbv2.bat 装）
 MOCK = set(filter(None, os.environ.get("SHENGFANG_MOCK", "").split(",")))  # 仅测试用：SHENGFANG_MOCK=qwen,irodori
 
 
@@ -698,6 +699,8 @@ def busy_state():
     """给窗口的关闭确认用。加载中的引擎也算忙——那通常意味着正在下模型。"""
     with _busy_lock:
         n, what = _busy["n"], _busy["what"]
+    if not n and training_running():
+        return {"busy": True, "what": "正在训练声音模型（关掉声坊训练就会停）"}
     if not n:
         # 这里不能去探引擎的 HTTP 状态：四个引擎各自超时能叠到十秒，
         # 关窗那一下等不起（之前就是这么超时的，确认框压根没弹出来）。
@@ -849,6 +852,8 @@ _start_lock = threading.Lock()
 
 def worker_start(name: str) -> None:
     """启动一个引擎。显存有限，所以同一时间只保留一个后台引擎，其他的先停掉。"""
+    if training_running():
+        raise HTTPException(409, "正在训练声音模型，显卡被占满了：等训练结束（或停止训练）再生成")
     with _start_lock:
         _worker_start_locked(name)
 
@@ -901,6 +906,8 @@ def _on_shutdown():
 
 @atexit.register
 def _stop_workers():
+    if _serving["on"] and training_running():   # 关掉声坊时训练跟着停，别留一个看不见的进程占着显卡
+        train_cancel()
     for name, proc in list(_procs.items()):
         if proc.poll() is None:
             proc.terminate()
@@ -1718,13 +1725,13 @@ def install_state(name: str) -> dict:
             "seconds": int(time.time() - cur["started"]), "tail": tail}
 
 
-def install_start(name: str) -> None:
+def install_start(name: str, setup: str = "") -> None:
     if os.name != "nt":
         raise HTTPException(400, "从界面安装目前只支持 Windows，其他系统请手动运行 setup 脚本。")
     cur = _installs.get(name)
     if cur is not None and cur["proc"].poll() is None:
         return                                   # 已经在装了，别开第二个
-    script = ROOT / f"{WORKERS[name]['setup']}.bat"
+    script = ROOT / f"{setup or WORKERS[name]['setup']}.bat"
     if not script.exists():
         raise HTTPException(404, f"找不到 {script.name}")
     OUT.mkdir(exist_ok=True)
@@ -2841,6 +2848,7 @@ def regenerate(req: RegenRequest):
 
 import script_lib as slib
 import subs  # noqa: E402
+import voice_check  # noqa: E402
 
 SCRIPTS = ROOT / "scripts"
 SCRIPT_DRAFT = "_draft"
@@ -3071,6 +3079,217 @@ def list_scripts():
         out.append({"file": f.stem, "name": lib.get("name") or f.stem, "draft": f.stem == SCRIPT_DRAFT,
                     "lines": len(lib["lines"]), "counts": lib["counts"], "saved": lib.get("saved")})
     return out
+
+
+# ---------- 连接到 Claude（MCP 连接器）----------
+# 把 shengfang_mcp.py 写进 Claude 桌面版的 claude_desktop_config.json（mcpServers.shengfang），
+# Claude 就能通过它调用声坊的接口。只改自己那一项，别的连接器原样保留，改之前留一份备份。
+
+def claude_config_path() -> Path | None:
+    override = os.environ.get("SHENGFANG_CLAUDE_CONFIG")
+    if override:
+        return Path(override)
+    base = os.environ.get("APPDATA") if os.name == "nt" else (
+        str(Path.home() / "Library" / "Application Support") if sys.platform == "darwin" else None)
+    return Path(base) / "Claude" / "claude_desktop_config.json" if base else None
+
+
+def mcp_python() -> str:
+    """用声坊自己的 Python 跑连接器（只用标准库）；pythonw 没有控制台输入输出，换成同目录的 python。"""
+    exe = Path(sys.executable)
+    if exe.name.lower() == "pythonw.exe" and (exe.parent / "python.exe").exists():
+        exe = exe.parent / "python.exe"
+    return str(exe)
+
+
+def claude_state() -> dict:
+    p = claude_config_path()
+    found = bool(p) and p.parent.is_dir()
+    entry = None
+    if found and p.is_file():
+        try:
+            entry = (json.loads(p.read_text(encoding="utf-8")).get("mcpServers") or {}).get("shengfang")
+        except (OSError, ValueError, AttributeError):
+            entry = None
+    return {"found": found, "connected": bool(entry), "config": str(p) if p else ""}
+
+
+@app.get("/api/claude")
+def claude_get():
+    return claude_state()
+
+
+@app.post("/api/claude/connect")
+def claude_connect():
+    p = claude_config_path()
+    if not p or not p.parent.is_dir():
+        raise HTTPException(400, "没找到 Claude 桌面版的设置文件夹：先装 Claude 桌面版、打开一次，再来连接")
+    cfg = {}
+    if p.is_file():
+        raw = p.read_text(encoding="utf-8")
+        try:
+            cfg = json.loads(raw) if raw.strip() else {}
+        except ValueError:
+            raise HTTPException(400, f"{p.name} 不是有效的 JSON，没敢改它。修好或删掉它再试。")
+        if not isinstance(cfg, dict):
+            raise HTTPException(400, f"{p.name} 的格式不对，没敢改它")
+        p.with_name(p.name + ".bak").write_text(raw, encoding="utf-8")
+    servers = cfg.get("mcpServers") if isinstance(cfg.get("mcpServers"), dict) else {}
+    servers["shengfang"] = {"command": mcp_python(), "args": [str(ROOT / "shengfang_mcp.py")]}
+    cfg["mcpServers"] = servers
+    tmp = p.with_name(p.name + ".tmp")
+    tmp.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, p)
+    return claude_state()
+
+
+# ---------- 训练声音模型（Style-Bert-VITS2 -> AivisSpeech 的 .aivmx）----------
+# 台词库导出成学习数据，放进 sbv2/Data/<模型名>，再用 sbv2 自己的 Python 在后台跑 sbv2_runner.py。
+# 进度写在 outputs/train_status.json，日志在 outputs/train.log。训练时显卡给它独占：引擎先全停。
+TRAIN_STATUS = OUT / "train_status.json"
+TRAIN_LOG = OUT / "train.log"
+_train: dict = {"proc": None, "log": None}
+
+
+def training_running() -> bool:
+    p = _train.get("proc")
+    return p is not None and p.poll() is None
+
+
+def sbv2_installed() -> bool:
+    return bool(venv_python(SBV2_DIR / ".venv")) and (SBV2_DIR / "train_ms_jp_extra.py").is_file()
+
+
+def train_state() -> dict:
+    try:
+        job = json.loads(TRAIN_STATUS.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        job = {}
+    tail = ""
+    try:
+        tail = "\n".join(TRAIN_LOG.read_text(encoding="utf-8", errors="replace").splitlines()[-30:])
+    except OSError:
+        pass
+    running = training_running()
+    if job and not running and not job.get("done"):     # 进程没了却没写完：被关掉或崩了
+        job["error"] = job.get("error") or "训练进程意外退出了，详情见日志"
+    return {"installed": sbv2_installed(), "install": install_state("sbv2"), "running": running,
+            "job": job, "log": tail}
+
+
+class TrainRequest(BaseModel):
+    library: str = Field(..., max_length=200)
+    epochs: int = Field(100, ge=1, le=1000)
+    batch: int = Field(2, ge=1, le=16)
+
+
+@app.get("/api/train")
+def train_get():
+    """训练声音模型：环境装没装、正在训练到哪一步、最后的结果在哪。"""
+    return train_state()
+
+
+@app.post("/api/train/install")
+def train_install():
+    """装 Style-Bert-VITS2（只支持 NVIDIA 显卡），在后台跑 setup_sbv2.bat。"""
+    if not sbv2_installed():
+        install_start("sbv2", "setup_sbv2")
+    return train_state()
+
+
+@app.post("/api/train")
+async def train_start(req: TrainRequest):
+    """把台词库导出成学习数据，然后开始训练。只学原文语言（AivisSpeech 只说日语）。"""
+    from starlette.concurrency import run_in_threadpool
+
+    if training_running():
+        raise HTTPException(409, "已经在训练了")
+    if not sbv2_installed():
+        raise HTTPException(400, "还没装训练环境：先点「安装训练环境」（需要 NVIDIA 显卡）")
+    if _job["running"] or busy_what():
+        raise HTTPException(409, "台词库正在生成或导出，等它跑完再训练")
+    lib = load_script(req.library)
+    native = lib.get("languages", [slib.primary(lib)])[0]
+    resp = await run_in_threadpool(export_script, req.library,
+                                   ScriptExportRequest(preset="sbv2", langs=[native]))
+    data = b"".join([c async for c in resp.body_iterator])
+    model = re.sub(r"[^A-Za-z0-9_-]+", "_", lib.get("file") or "").strip("_") or "shengfang_voice"
+    dest = SBV2_DIR / "Data" / model
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        files = [n for n in z.namelist() if n.startswith(f"Data/{model}/")]
+        wavs = sum(n.endswith(".wav") for n in files)
+        if wavs < 20:
+            raise HTTPException(400, f"能用来学习的句子只有 {wavs} 句，至少要 20 句（最好 150 句以上）。"
+                                     "先把台词库生成完、选定版本，再查一遍声线。")
+        if dest.exists():                      # 上次的预处理结果和这次的数据混在一起会出错
+            shutil.rmtree(dest)
+        for n in files:
+            target = SBV2_DIR / n
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(z.read(n))
+    for name in list(WORKERS):                 # 显卡让给训练
+        worker_stop(name)
+    OUT.mkdir(exist_ok=True)
+    TRAIN_STATUS.unlink(missing_ok=True)
+    if _train.get("log"):
+        _train["log"].close()
+    log = open(TRAIN_LOG, "w", encoding="utf-8", errors="replace")
+    cmd = [str(venv_python(SBV2_DIR / ".venv")), str(ROOT / "sbv2_runner.py"), "--model", model,
+           "--epochs", str(req.epochs), "--batch", str(req.batch),
+           "--status", str(TRAIN_STATUS), "--out", str(OUT / "voice_models")]
+    _train["proc"] = subprocess.Popen(cmd, cwd=str(SBV2_DIR), stdin=subprocess.DEVNULL, stdout=log,
+                                      stderr=subprocess.STDOUT, creationflags=NO_WINDOW,
+                                      env=dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8",
+                                               PYTHONUNBUFFERED="1"))
+    _train["log"] = log
+    return {**train_state(), "model": model, "lines": wavs}
+
+
+@app.post("/api/train/cancel")
+def train_cancel():
+    p = _train.get("proc")
+    if p is not None and p.poll() is None:
+        if os.name == "nt":                    # 训练是子进程的子进程：整棵树一起停
+            subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True,
+                           creationflags=NO_WINDOW)
+        else:
+            p.terminate()
+    return train_state()
+
+
+# ---------- 声线一致性 ----------
+_vfeat: dict = {}           # (文件名, 修改时间) -> 特征；同一版本不用每次重算
+
+
+def take_features(fname: str):
+    p = out_path(fname)
+    if not p:
+        return None
+    key = (fname, p.stat().st_mtime_ns)
+    if key not in _vfeat:
+        audio, sr = sf.read(str(p), dtype="float32")
+        _vfeat[key] = voice_check.features(audio, sr)
+    return _vfeat[key]
+
+
+def consistency(lib: dict, lang: str) -> dict:
+    """选定的版本里，哪些句子的音高、音色和同一风格（分组）的其他句子对不上。"""
+    items = []
+    for ln in annotate(lib)["lines"]:
+        v = (ln.get("langs") or {}).get(lang)
+        if not v or v["status"] != "picked" or v["pick"] is None:
+            continue
+        f = take_features(v["takes"][v["pick"]]["file"])
+        if f:
+            items.append({"id": ln["id"], "group": ln.get("group") or "", **f})
+    return {"lang": lang, "checked": len(items), "outliers": voice_check.outliers(items)}
+
+
+@app.get("/api/script/{name}/consistency")
+def script_consistency(name: str, lang: str = ""):
+    """声线一致性检查：返回跑偏的句子（音高差几个半音、音色离同组多远）。重新生成它们再查一遍。"""
+    lib = load_script(name)
+    return consistency(lib, slib.lang_code(lang) or slib.primary(lib))
 
 
 @app.get("/api/script/{name}")
@@ -3737,6 +3956,18 @@ def export_script(name: str, req: ScriptExportRequest):
     # Style-Bert-VITS2 的模型名和风格名会变成文件夹名和 Python 字典的键：只用 ASCII 最稳
     sbv2_model = re.sub(r"[^A-Za-z0-9_-]+", "_", lib.get("file") or "").strip("_") or "shengfang_voice"
     esd = []
+    drift = {}
+    if sbv2:
+        # 学习数据必须是同一个人：每个角色都得先「定声」（用参考音频克隆），
+        # 不然描述型音色换个种子就换个人，学出来的模型会忽男忽女、忽高忽低。
+        raw = load_script(name)
+        for spk in sorted({ln.get("speaker") or "" for ln in raw["lines"]}):
+            st = speaker_settings(raw, spk) or {}
+            if st and not str(st.get("voice", "")).startswith("ref:"):
+                raise HTTPException(400, f"角色「{spk}」还没定声。学习数据要求每句都是同一个声音："
+                                         "先在角色上点「定声」，再生成、再导出。")
+        for L in langs:
+            drift.update({(o["id"], L): o["reason"] for o in consistency(raw, L)["outliers"]})
     native = lib["languages"][0] if lib["languages"][0] in langs else langs[0]   # UE 的原语言 / Ren'Py 的 voice/
     ids = {}                                   # Ren'Py：台词 ID -> (renpy id, 原语言原文)
     align_installed = bool(req.subtitles and worker_installed("align"))
@@ -3754,6 +3985,9 @@ def export_script(name: str, req: ScriptExportRequest):
                 skipped.append(f"{tag}：{slib.STATUS_LABEL[per['status']]}")
                 continue
             take = per["takes"][per["pick"]]
+            if sbv2 and (ln["id"], L) in drift:
+                skipped.append(f"{tag}：声线跑偏（{drift[(ln['id'], L)]}），不放进学习数据")
+                continue
             if sbv2 and per.get("suspect"):
                 # 念错的句子写进 esd.list 等于教模型念错：学习数据宁可少一句
                 skipped.append(f"{tag}：听写校对标了「可能念错」，不放进学习数据")

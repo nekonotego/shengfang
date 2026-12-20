@@ -409,6 +409,29 @@ dialog.drawer::backdrop{background:rgba(0,0,0,.45)}
       <p class="muted" id="slReport"></p>
     </div>
 
+    <div class="panel" id="slTrainBox" hidden>
+      <div class="row" style="justify-content:space-between">
+        <h2>训练声音模型</h2>
+        <button type="button" id="slTrainClose" class="ghost">收起</button>
+      </div>
+      <p class="muted">把这个台词库选定的版本当作学习数据，训练一个 Style-Bert-VITS2（JP-Extra）模型，做成 AivisSpeech 用的 .aivmx。只学原文（日语）。跑偏的、念错的、太短太长的句子会自动排除。训练时显卡被占满，期间不能生成。</p>
+      <div id="slTrainInstall" hidden>
+        <p class="muted">还没装训练环境。需要 NVIDIA 显卡；会下载约 6 GB（PyTorch、Style-Bert-VITS2 和它的预训练模型），在后台装，不会弹窗口。</p>
+        <div class="row"><button type="button" id="slTrainSetup" class="primary">安装训练环境</button></div>
+      </div>
+      <div class="row" id="slTrainForm" hidden>
+        <label for="slTrainEpochs" style="margin:0">训练轮数</label>
+        <input id="slTrainEpochs" type="number" min="1" max="1000" value="100" style="width:80px">
+        <label for="slTrainBatch" style="margin:0">批大小</label>
+        <select id="slTrainBatch"><option value="1">1（显存 6 GB）</option><option value="2" selected>2（显存 8 GB）</option><option value="4">4（显存 12 GB 以上）</option></select>
+        <button type="button" id="slTrainGo" class="primary">开始训练</button>
+        <button type="button" id="slTrainStop" class="ghost" hidden>停止训练</button>
+      </div>
+      <div class="job" id="slTrainJob" hidden><div class="job-bar"><span id="slTrainFill"></span></div><span id="slTrainText"></span></div>
+      <p class="msg" id="slTrainMsg" role="status"></p>
+      <pre class="muted" id="slTrainLog" style="max-height:180px;overflow:auto;white-space:pre-wrap;margin:0" hidden></pre>
+    </div>
+
     <div class="sl-body" id="slBody">
       <div class="sl-main">
         <div id="slCast" class="cast" aria-label="角色"></div>
@@ -418,6 +441,8 @@ dialog.drawer::backdrop{background:rgba(0,0,0,.45)}
           <span class="muted" id="slCounts"></span>
           <span class="grow" style="flex:1"></span>
           <button type="button" id="slCheck" class="ghost" title="让「对齐与校对」组件把还没校对过的版本听一遍，和台词比对，标出可能念错的版本。新生成的句子会自动校对。">听写校对</button>
+          <button type="button" id="slVoiceCheck" class="ghost" title="比较每句选定版本的音高和音色，找出跟同一风格其他句子对不上的（像是换了个人）。">声线检查</button>
+          <button type="button" id="slTrainOpen" class="ghost" title="把这个台词库训练成一个声音模型（Style-Bert-VITS2），做成 AivisSpeech / VOICEVOX 能用的 .aivmx。需要 NVIDIA 显卡。">训练声音模型</button>
           <label class="search"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></svg><span class="vh">搜台词或 ID</span><input type="search" id="slSearch" placeholder="搜台词或 ID"></label>
         </div>
         <div id="slLines"></div>
@@ -604,6 +629,11 @@ dialog.drawer::backdrop{background:rgba(0,0,0,.45)}
       <span style="display:block;margin-top:4px">地址：<code id="apiBase" style="margin-left:4px"></code> · <a href="https://github.com/nekonotego/shengfang/blob/main/docs/api.md" target="_blank" rel="noopener">使用说明</a></span>
       <span id="apiForced" style="display:block;margin-top:4px" hidden>启动时设置了 SHENGFANG_API=0，接口被强制关闭。</span></span>
     </label>
+    <div class="box" id="claudeBox" style="margin:16px 0 0">
+      <span style="color:var(--text-1);font-size:var(--fs-sm)">连接到 Claude</span>
+      <span class="muted">让 Claude（桌面版）直接操作声坊：设计声音、存角色、定声、生成台词库、声线检查、导出、训练声音模型。会在 Claude 桌面版的设置里加一个「shengfang」连接器，重开 Claude 桌面版后生效。</span>
+      <div class="row"><button type="button" id="claudeConnect">连接到 Claude</button><span class="muted" id="claudeState"></span></div>
+    </div>
     <p class="muted">音效和音乐生成：即将推出。正在挑选许可允许商用的模型。</p>
     <p id="engMsg" class="msg" role="status"></p>
   </section>
@@ -915,6 +945,22 @@ $("apiOn").addEventListener("change", async (ev) => {
   catch (e) { $("engMsg").textContent = e.message; }
   refreshLocalApi();
 });
+
+/* 引擎页的「连接到 Claude」：把 shengfang_mcp.py 写进 Claude 桌面版的连接器设置 */
+async function refreshClaude() {
+  let d;
+  try { d = await api("/api/claude"); } catch (e) { return; }
+  $("claudeConnect").textContent = d.connected ? "重新连接" : "连接到 Claude";
+  $("claudeState").textContent = d.connected ? "已连接（" + d.config + "）" : (d.found ? "还没连接" : "没找到 Claude 桌面版的设置文件夹：先装 Claude 桌面版");
+  $("claudeConnect").disabled = !d.found;
+}
+$("claudeConnect").onclick = async () => {
+  try {
+    const d = await api("/api/claude/connect", "POST", {});
+    await refreshClaude();
+    $("claudeState").textContent += d.connected ? "。重开 Claude 桌面版后生效。" : "";
+  } catch (e) { $("engMsg").textContent = e.message; }
+};
 
 async function refreshEngines(reset) {
   let list;
@@ -1850,7 +1896,7 @@ function setTab(t) {
     if (t === k) nb.setAttribute("aria-current", "page"); else nb.removeAttribute("aria-current");
   }
   if (t === "script") slInit();
-  if (t === "engines") { refreshEngines(true); refreshLocalApi(); }
+  if (t === "engines") { refreshEngines(true); refreshLocalApi(); refreshClaude(); }
   if (t === "stage") stageInit();
   railHint();
 }
@@ -2742,6 +2788,71 @@ $("slCheck").onclick = async () => {
     $("slMsg").textContent = "";
     slPollJob();
   } catch (e) { slErr(e.message); }
+};
+$("slVoiceCheck").onclick = async () => {
+  if (!sl.file) return;
+  const msg = $("slMsg");
+  try {
+    const lang = sl.lang === "*" ? "" : slCur();
+    const r = await api("/api/script/" + encodeURIComponent(sl.file) + "/consistency?lang=" + encodeURIComponent(lang));
+    msg.className = "muted";
+    msg.textContent = "";
+    if (!r.checked) { msg.textContent = "还没有选定的版本可以比较。"; return; }
+    if (!r.outliers.length) { msg.textContent = "声线检查：" + r.checked + " 句都是同一个声音。"; return; }
+    const ids = r.outliers.map((o) => o.id);
+    msg.append("声线检查：" + r.checked + " 句里有 " + ids.length + " 句跑偏了：",
+      el("br"), ...r.outliers.flatMap((o) => [o.id + "：" + o.reason, el("br")]),
+      el("button", { type: "button", className: "ghost", textContent: "这几句各再生成 2 版",
+        onclick: () => slGenerate({ ids, more: 2, langs: lang ? [lang] : [] }) }),
+      " 生成完挑跟大家一样的那版，再查一次。");
+  } catch (e) { slErr(e.message); }
+};
+// ---- 训练声音模型 ----
+let trainTimer = 0;
+function trainRender(t) {
+  const inst = t.install || {};
+  $("slTrainInstall").hidden = t.installed;
+  $("slTrainSetup").disabled = !!inst.installing;
+  $("slTrainSetup").textContent = inst.installing ? "正在安装…（" + Math.round(inst.seconds / 60) + " 分钟）" : "安装训练环境";
+  $("slTrainForm").hidden = !t.installed;
+  $("slTrainGo").hidden = t.running; $("slTrainStop").hidden = !t.running;
+  const j = t.job || {};
+  const msg = $("slTrainMsg"); msg.className = "muted"; msg.textContent = "";
+  $("slTrainJob").hidden = !t.running;
+  if (t.running) {
+    const frac = j.epochs ? (j.step < 2 ? 0 : j.step > 2 ? 1 : j.epoch / j.epochs) : 0;
+    $("slTrainFill").style.transform = "scaleX(" + frac + ")";
+    $("slTrainText").textContent = "第 " + (j.step || 0) + "/4 步：" + (j.phase || "准备") + (j.step === 2 ? "（第 " + (j.epoch || 0) + "/" + j.epochs + " 轮）" : "");
+  } else if (j.error) {
+    msg.className = "msg"; msg.textContent = "训练没完成：" + j.error;
+  } else if (j.done && j.result) {
+    msg.textContent = "训练好了：" + j.result + (j.installed_to ? "。已经放进 AivisSpeech 的模型文件夹，重开 AivisSpeech 就能用。" : "。把它放进 AivisSpeech 的模型文件夹就能用。");
+  } else if (inst.returncode && !inst.installing) {
+    msg.className = "msg"; msg.textContent = "安装没成功，下面是最后几行日志。";
+  }
+  const log = t.running || j.error ? t.log : inst.installing || inst.returncode ? inst.tail : "";
+  $("slTrainLog").hidden = !log; $("slTrainLog").textContent = log || "";
+  clearTimeout(trainTimer);
+  if ((t.running || inst.installing) && !$("slTrainBox").hidden) trainTimer = setTimeout(trainPoll, 3000);
+}
+async function trainPoll() {
+  try { trainRender(await api("/api/train")); } catch (e) { $("slTrainMsg").textContent = e.message; }
+}
+$("slTrainOpen").onclick = () => { $("slTrainBox").hidden = false; trainPoll(); };
+$("slTrainClose").onclick = () => { $("slTrainBox").hidden = true; clearTimeout(trainTimer); };
+$("slTrainSetup").onclick = async () => {
+  try { trainRender(await api("/api/train/install", "POST", {})); } catch (e) { $("slTrainMsg").textContent = e.message; }
+};
+$("slTrainGo").onclick = async () => {
+  if (!sl.file) return;
+  $("slTrainMsg").className = "muted"; $("slTrainMsg").textContent = "正在准备学习数据…";
+  try {
+    const r = await api("/api/train", "POST", { library: sl.file, epochs: +$("slTrainEpochs").value || 100, batch: +$("slTrainBatch").value });
+    trainRender(r);
+  } catch (e) { $("slTrainMsg").className = "msg"; $("slTrainMsg").textContent = e.message; }
+};
+$("slTrainStop").onclick = async () => {
+  try { trainRender(await api("/api/train/cancel", "POST", {})); } catch (e) { $("slTrainMsg").textContent = e.message; }
 };
 $("slStop").onclick = () => api("/api/script/" + encodeURIComponent(sl.file) + "/job/cancel", "POST").catch(() => {});
 $("slTakes").onchange = () => slSaveMeta({ takes: +$("slTakes").value });

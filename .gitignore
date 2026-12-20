@@ -9,6 +9,7 @@ __pycache__/
 models/
 irodori/
 cosyvoice/
+sbv2/
 *.onnx
 *.safetensors
 *.ckpt
