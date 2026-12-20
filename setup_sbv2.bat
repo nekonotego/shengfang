@@ -52,9 +52,13 @@ rem Its requirements ask for torch below 2.4, which cannot run on RTX 50-series 
 rem Use the same PyTorch as Shengfang's engines (CUDA 12.8) instead.
 echo torch==%SF_TORCH%> "%TEMP%\sf-sbv2-overrides.txt"
 echo torchaudio==%SF_TORCH%>> "%TEMP%\sf-sbv2-overrides.txt"
-rem av 10 (asked for by faster-whisper, used only for transcription, which Shengfang does not need)
-rem has no Windows wheel for Python 3.10 and fails to compile; a newer av works the same here.
-echo av==12.3.0>> "%TEMP%\sf-sbv2-overrides.txt"
+rem faster-whisper 0.10 (transcription only, which Shengfang does not need) wants av 10, which has
+rem no Windows wheel for Python 3.10, and old tokenizers, which drags transformers back to 2.x.
+rem Pin a set that resolves together: newer faster-whisper, transformers 4.4x, and the gradio 4
+rem that Style-Bert-VITS2 2.7 was written for (its preprocessing imports the gradio tabs).
+echo faster-whisper==1.1.1>> "%TEMP%\sf-sbv2-overrides.txt"
+echo transformers^>=4.40,^<4.50>> "%TEMP%\sf-sbv2-overrides.txt"
+echo gradio^>=4.32,^<5>> "%TEMP%\sf-sbv2-overrides.txt"
 call "%~dp0_torch.bat" ".venv\Scripts\python.exe"
 if errorlevel 1 goto :fail
 uv pip install --python ".venv\Scripts\python.exe" -r requirements.txt aivmlib --override "%TEMP%\sf-sbv2-overrides.txt" --extra-index-url %TORCH_INDEX% --index-strategy unsafe-best-match
