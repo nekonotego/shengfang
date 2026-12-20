@@ -2408,6 +2408,7 @@ EXPORT_PRESETS = {
 
 SUBTYPE = {16: "PCM_16", 24: "PCM_24", 32: "FLOAT"}
 SBV2_LANG = {"ja": "JP", "en": "EN", "zh": "ZH"}   # esd.list 的语言代码
+SBV2_SECONDS = (0.6, 15.0)                         # 学习数据要的句子长度（秒）
 
 # zip 里的说明文件：按界面语言写（文件名也是）。拿到 zip 的人不一定看得懂中文。
 NOTE_FILE = {"zh": "导出说明.txt", "en": "export-notes.txt", "ja": "書き出し説明.txt"}
@@ -3753,6 +3754,10 @@ def export_script(name: str, req: ScriptExportRequest):
                 skipped.append(f"{tag}：{slib.STATUS_LABEL[per['status']]}")
                 continue
             take = per["takes"][per["pick"]]
+            if sbv2 and per.get("suspect"):
+                # 念错的句子写进 esd.list 等于教模型念错：学习数据宁可少一句
+                skipped.append(f"{tag}：听写校对标了「可能念错」，不放进学习数据")
+                continue
             if per.get("suspect"):
                 suspect.append(f"{tag}：听写出来是「{(take.get('check') or {}).get('heard', '')}」")
             p = out_path(take["file"])
@@ -3771,8 +3776,8 @@ def export_script(name: str, req: ScriptExportRequest):
                 if multi:
                     style = f"{style}_{L}"
                 folder = f"Data/{sbv2_model}/raw/{style}"
-                esd.append(f"{style}/{stem}.{fmt}|{sbv2_model}|{SBV2_LANG.get(L, L.upper())}|"
-                           + check_text(per["text"]).replace("|", " "))
+                esd_line = (f"{style}/{stem}.{fmt}|{sbv2_model}|{SBV2_LANG.get(L, L.upper())}|"
+                            + check_text(per["text"]).replace("|", " "))
             arc = f"{folder}/{stem}.{fmt}" if folder else f"{stem}.{fmt}"
             if arc.lower() in used:           # Windows 不分大小写：Hero_001 和 hero_001 解压会互相覆盖
                 skipped.append(f"{ln['id']}：导出名 {arc} 和 {used[arc.lower()]} 撞了（Windows 不分大小写）")
@@ -3781,6 +3786,13 @@ def export_script(name: str, req: ScriptExportRequest):
             pinfo = {}
             audio, sr, sub, _ = prepare_export(p, mono=mono, trim=req.trim, rate=rate, lufs=lufs, peak=req.peak,
                                                fade_in=req.fade_in, fade_out=req.fade_out, bits=bits, info=pinfo)
+            if sbv2 and not SBV2_SECONDS[0] <= len(audio) / sr <= SBV2_SECONDS[1]:
+                # 太短的学不到东西，太长的会占满显存：Style-Bert-VITS2 的学习数据只要 1～15 秒左右的句子
+                skipped.append(f"{tag}：{len(audio) / sr:.1f} 秒，不在学习数据要的长度里")
+                used.pop(arc.lower(), None)
+                continue
+            if sbv2:
+                esd.append(esd_line)
             z.writestr(arc, write_audio(audio, sr, sub, fmt))
             bounds = subs.speech_bounds(audio, sr)
             if req.subtitles:

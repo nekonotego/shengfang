@@ -706,3 +706,34 @@ def test_sbv2_export_writes_style_folders_and_esd_list(env):
     assert sr == 44100 and data.ndim == 1
     note = next(n for n in names if n.endswith(".txt") and "manifest" not in n)
     assert "Style-Bert-VITS2" in z.read(note).decode("utf-8")
+
+
+def test_sbv2_export_leaves_out_misread_and_too_short_lines(env):
+    """学习数据：听写标了可能念错的、太短的都不放进去，并写进说明。"""
+    app, c, calls = env
+    csv_text = ("id,speaker,text,group\n"
+                "a_001,M,おはようございます。,Neutral\n"
+                "a_002,M,こんばんは。,Neutral\n"
+                "a_003,M,はい。,Neutral\n")
+    c.post("/api/script/d/import", headers={**H, "X-Filename": "d.csv", "X-Lang": "ja-irodori"},
+           content=csv_text.encode("utf-8"))
+    c.post("/api/script", headers=H, json={"file": "d", "cast": {"M": {"character": char(c, "M")}}})
+    c.post("/api/script/d/generate", headers=H, json={})
+    wait_job(c, "d")
+    lib = app.load_script("d")
+    for ln in lib["lines"]:
+        take = ln["takes"]["ja"][0]
+        if ln["id"] == "a_002":                      # 听写听成了别的话
+            take["check"] = {"text": "こんばんは。", "heard": "こんにちは", "score": 1.0}
+        if ln["id"] == "a_003":                      # 0.3 秒的音频
+            f = app.OUT / take["file"]
+            sr = 24000
+            sf.write(str(f), (0.2 * np.sin(np.arange(int(sr * 0.3)) / 10)).astype("float32"), sr)
+    app.save_script(lib)
+    r = c.post("/api/script/d/export", headers=H, json={"preset": "sbv2"})
+    assert r.status_code == 200, r.text
+    z = zipfile.ZipFile(io.BytesIO(r.content))
+    assert [n for n in z.namelist() if n.endswith(".wav")] == ["Data/d/raw/Neutral/a_001.wav"]
+    assert z.read("Data/d/esd.list").decode("utf-8").strip() == "Neutral/a_001.wav|d|JP|おはようございます。"
+    note = z.read("导出说明.txt").decode("utf-8")
+    assert "a_002" in note and "念错" in note and "a_003" in note
