@@ -2405,7 +2405,7 @@ EXPORT_PRESETS = {
     # 学出来的模型转成 AIVMX 后可以装进 AivisSpeech（VOICEVOX 兼容）
     "sbv2": {"rate": 44100, "bits": 16, "mono": True, "lufs": -20.0, "peak": -1.0, "trim": True, "fade_in": 0, "fade_out": 10,
              "label": "Style-Bert-VITS2 学习数据",
-             "note": "44.1 kHz / 16-bit / 单声道。分组名就是风格名（每个分组一个文件夹，名字用英文字母），没有分组的放进 Neutral。"
+             "note": "44.1 kHz / 16-bit / 单声道。分组名就是风格名（每个分组一个文件夹，名字用英文字母），没有分组的放进 Plain；分组叫 Neutral 的也改名 Plain，因为 Neutral 是 Style-Bert-VITS2 自带的平均风格。"
                      "把 Data 文件夹放进 Style-Bert-VITS2，模型名就是 Data 下面的文件夹名。"},
     # 原样：真的什么都不动（首尾静音、淡出也不做）
     "raw": {"rate": 0, "bits": 0, "mono": False, "lufs": None, "peak": -1.0, "trim": False, "fade_in": 0, "fade_out": 0,
@@ -2480,7 +2480,7 @@ PRESET_TEXT = {   # 预设的名字和说明（界面那边由 i18n.js 翻，zip
            "Ogg Vorbis / 48 kHz / 单声道，直接放进 game 文件夹：第一种语言在 voice/，其他语言在 tl/<语言>/voice/。附带的 shengfang_voice.rpy 打开自动配音，renpy_add_ids.py 给剧本里的台词加上对应的 id。": "Ogg Vorbis / 48 kHz / mono, laid out for the game folder: the first language in voice/, the others in tl/<language>/voice/. shengfang_voice.rpy turns on automatic voice and renpy_add_ids.py adds the matching ids to your script.",
 "原样": "As is",
            "Style-Bert-VITS2 学习数据": "Style-Bert-VITS2 training data",
-           "44.1 kHz / 16-bit / 单声道。分组名就是风格名（每个分组一个文件夹，名字用英文字母），没有分组的放进 Neutral。把 Data 文件夹放进 Style-Bert-VITS2，模型名就是 Data 下面的文件夹名。": "44.1 kHz / 16-bit / mono. Each group becomes a style (one folder per group; name groups with ASCII letters); lines without a group go into Neutral. Put the Data folder into Style-Bert-VITS2; the model name is the folder under Data.",
+           "44.1 kHz / 16-bit / 单声道。分组名就是风格名（每个分组一个文件夹，名字用英文字母），没有分组的放进 Plain；分组叫 Neutral 的也改名 Plain，因为 Neutral 是 Style-Bert-VITS2 自带的平均风格。把 Data 文件夹放进 Style-Bert-VITS2，模型名就是 Data 下面的文件夹名。": "44.1 kHz / 16-bit / mono. Each group becomes a style (one folder per group; name groups with ASCII letters); lines without a group go into Plain, and a group named Neutral is renamed Plain, because Neutral is Style-Bert-VITS2's own average style. Put the Data folder into Style-Bert-VITS2; the model name is the folder under Data.",
            "48 kHz / 16-bit PCM / 单声道。要做 3D 衰减就必须单声道，立体声素材 UE 不会空间化。":
                "48 kHz / 16-bit PCM / mono. 3D attenuation needs mono; UE won't spatialise stereo assets.",
            "48 kHz / 16-bit PCM / 单声道。": "48 kHz / 16-bit PCM / mono.",
@@ -2492,7 +2492,7 @@ PRESET_TEXT = {   # 预设的名字和说明（界面那边由 i18n.js 翻，zip
            "Ogg Vorbis / 48 kHz / 单声道，直接放进 game 文件夹：第一种语言在 voice/，其他语言在 tl/<语言>/voice/。附带的 shengfang_voice.rpy 打开自动配音，renpy_add_ids.py 给剧本里的台词加上对应的 id。": "Ogg Vorbis / 48 kHz / モノラル。game フォルダにそのまま置ける構成です：最初の言語は voice/、他の言語は tl/<言語>/voice/。shengfang_voice.rpy で自動ボイスを有効にし、renpy_add_ids.py で台本の台詞に対応する id を付けます。",
 "原样": "そのまま",
            "Style-Bert-VITS2 学习数据": "Style-Bert-VITS2 学習データ",
-           "44.1 kHz / 16-bit / 单声道。分组名就是风格名（每个分组一个文件夹，名字用英文字母），没有分组的放进 Neutral。把 Data 文件夹放进 Style-Bert-VITS2，模型名就是 Data 下面的文件夹名。": "44.1 kHz / 16-bit / モノラル。グループ名がそのままスタイル名になります（グループごとに 1 フォルダ、名前は英字で）。グループのない行は Neutral に入ります。Data フォルダを Style-Bert-VITS2 に置けば、Data の下のフォルダ名がモデル名です。",
+           "44.1 kHz / 16-bit / 单声道。分组名就是风格名（每个分组一个文件夹，名字用英文字母），没有分组的放进 Plain；分组叫 Neutral 的也改名 Plain，因为 Neutral 是 Style-Bert-VITS2 自带的平均风格。把 Data 文件夹放进 Style-Bert-VITS2，模型名就是 Data 下面的文件夹名。": "44.1 kHz / 16-bit / モノラル。グループ名がそのままスタイル名になります（グループごとに 1 フォルダ、名前は英字で）。グループのない行は Plain に入ります。Neutral は Style-Bert-VITS2 が自分で作る平均スタイルなので、Neutral という名前のグループも Plain に改名します。Data フォルダを Style-Bert-VITS2 に置けば、Data の下のフォルダ名がモデル名です。",
            "48 kHz / 16-bit PCM / 单声道。要做 3D 衰减就必须单声道，立体声素材 UE 不会空间化。":
                "48 kHz / 16-bit PCM / モノラル。3D の距離減衰にはモノラルが必要で、ステレオ素材は UE で立体化されません。",
            "48 kHz / 16-bit PCM / 单声道。": "48 kHz / 16-bit PCM / モノラル。",
@@ -4044,7 +4044,11 @@ def export_script(name: str, req: ScriptExportRequest):
                 folder = "game/voice" if L == native else f"game/tl/{RENPY_LANG.get(L, L)}/voice"
                 ids[ln["id"]] = (stem, check_text(ln["langs"].get(lib["languages"][0], per)["text"]))
             if sbv2:
-                style = re.sub(r"[^A-Za-z0-9_-]+", "_", ln.get("group") or "").strip("_") or "Neutral"
+                style = re.sub(r"[^A-Za-z0-9_-]+", "_", ln.get("group") or "").strip("_") or "Plain"
+                # Style-Bert-VITS2 自己会加一个叫 Neutral 的平均风格（style_vectors 第 0 个）。
+                # 再有一个叫 Neutral 的文件夹，名字就撞了：风格数比名字多一个，模型转换和加载都会失败。
+                if style.lower() == "neutral":
+                    style = "Plain"
                 if multi:
                     style = f"{style}_{L}"
                 folder = f"Data/{sbv2_model}/raw/{style}"

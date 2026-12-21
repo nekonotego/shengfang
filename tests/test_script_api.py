@@ -697,10 +697,10 @@ def test_sbv2_export_writes_style_folders_and_esd_list(env):
     z = zipfile.ZipFile(io.BytesIO(r.content))
     names = set(z.namelist())
     base = "Data/mahiru-data"
-    assert {f"{base}/raw/Neutral/n_001.wav", f"{base}/raw/Shy/shy_001.wav",
+    assert {f"{base}/raw/Plain/n_001.wav", f"{base}/raw/Shy/shy_001.wav",
             f"{base}/raw/Shy/shy_002.wav", f"{base}/esd.list"} <= names   # 非 ASCII 的部分去掉
     esd = z.read(f"{base}/esd.list").decode("utf-8").splitlines()
-    assert esd[0] == "Neutral/n_001.wav|mahiru-data|JP|こんにちは。いい天気ですね。"
+    assert esd[0] == "Plain/n_001.wav|mahiru-data|JP|こんにちは。いい天気ですね。"
     assert esd[1] == "Shy/shy_001.wav|mahiru-data|JP|そ、そんなに褒めないでください。"   # 标签不进转写
     data, sr = sf.read(io.BytesIO(z.read(f"{base}/raw/Shy/shy_001.wav")))
     assert sr == 44100 and data.ndim == 1
@@ -733,8 +733,8 @@ def test_sbv2_export_leaves_out_misread_and_too_short_lines(env):
     r = c.post("/api/script/d/export", headers=H, json={"preset": "sbv2"})
     assert r.status_code == 200, r.text
     z = zipfile.ZipFile(io.BytesIO(r.content))
-    assert [n for n in z.namelist() if n.endswith(".wav")] == ["Data/d/raw/Neutral/a_001.wav"]
-    assert z.read("Data/d/esd.list").decode("utf-8").strip() == "Neutral/a_001.wav|d|JP|おはようございます。"
+    assert [n for n in z.namelist() if n.endswith(".wav")] == ["Data/d/raw/Plain/a_001.wav"]
+    assert z.read("Data/d/esd.list").decode("utf-8").strip() == "Plain/a_001.wav|d|JP|おはようございます。"
     note = z.read("导出说明.txt").decode("utf-8")
     assert "a_002" in note and "念错" in note and "a_003" in note
 
@@ -767,7 +767,7 @@ def test_sbv2_needs_a_fixed_voice_and_leaves_out_lines_whose_voice_drifted(env):
     assert "音高高了" in rep["outliers"][0]["reason"]
     z = zipfile.ZipFile(io.BytesIO(c.post("/api/script/v/export", headers=H, json={"preset": "sbv2"}).content))
     wavs = [n for n in z.namelist() if n.endswith(".wav")]
-    assert len(wavs) == 7 and "Data/v/raw/Neutral/n_004.wav" not in wavs
+    assert len(wavs) == 7 and "Data/v/raw/Plain/n_004.wav" not in wavs
     assert "n_004" in z.read("导出说明.txt").decode("utf-8")
 
 
