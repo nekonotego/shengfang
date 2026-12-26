@@ -60,6 +60,7 @@ Filename: "{app}\{#AppExe}"; Description: "立即启动 {#AppName}"; Flags: nowa
 Type: filesandordirs; Name: "{app}\.venv"
 Type: filesandordirs; Name: "{app}\.venv-qwen"
 Type: filesandordirs; Name: "{app}\.venv-chatterbox"
+Type: filesandordirs; Name: "{app}\.venv-align"
 Type: filesandordirs; Name: "{app}\models"
 Type: filesandordirs; Name: "{app}\irodori"
 Type: filesandordirs; Name: "{app}\cosyvoice"
