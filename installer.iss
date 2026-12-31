@@ -67,6 +67,7 @@ Type: filesandordirs; Name: "{app}\cosyvoice"
 Type: filesandordirs; Name: "{app}\__pycache__"
 Type: filesandordirs; Name: "{app}\build"
 Type: filesandordirs; Name: "{app}\dist"
+Type: files;          Name: "{app}\.worker_token"
 Type: files;          Name: "{app}\app_log.txt"
 Type: files;          Name: "{app}\launcher_log.txt"
 
