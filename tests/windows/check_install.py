@@ -91,7 +91,7 @@ if b"<html" not in get(url + "/").lower():
 step("one line of speech on the CPU")
 if not (APP / "models" / "kokoro-v1.0.onnx").exists():
     fail("the preview voice was not downloaded")
-item = json.loads(get(url + "/api/tts", {"text": "The shop opens at nine. Bring your own bag.", "lang": "en", "voice": "af_heart"}))
+item = json.loads(get(url + "/api/tts", {"text": "The shop opens at nine. Bring your own bag.", "lang": "en-us", "voice": "af_heart"}))
 audio, rate = sf.read(str(APP / "outputs" / item["file"]))
 print("%.1f s, peak %.2f" % (len(audio) / rate, np.abs(audio).max()))
 if len(audio) / rate < 1.5 or np.abs(audio).max() < 0.05:
