@@ -1,0 +1,53 @@
+# A stranger's PC: build the installer, install, open it, make one line of speech on the CPU, uninstall. No GPU.
+name: windows-install
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ["installer.iss", "launcher.py", "main.py", "build_exe.py", "requirements.txt", "app.py", "tests/windows/**", ".github/workflows/windows-install.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build Shengfang.exe
+        shell: pwsh
+        run: |
+          python -m pip install -q uv
+          uv venv -q --python 3.12 .venv
+          python build_exe.py
+        env:
+          PYTHONUTF8: "1"
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force release\Shengfang | Out-Null
+          git archive --format=zip -o "$env:TEMP\src.zip" HEAD
+          Expand-Archive "$env:TEMP\src.zip" release\Shengfang
+          Copy-Item Shengfang.exe release\Shengfang\
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          & $iscc /Q installer.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Get-ChildItem -Recurse -Filter "Shengfang-Setup-*.exe" | Select-Object FullName, Length
+      - name: Install, open, speak, uninstall
+        shell: pwsh
+        run: |
+          python -m pip install -q numpy soundfile pillow
+          $setup = (Get-ChildItem -Recurse -Filter "Shengfang-Setup-*.exe" | Select-Object -First 1).FullName
+          python tests\windows\check_install.py $setup "$env:RUNNER_TEMP\seen"
+        env:
+          PYTHONUTF8: "1"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: seen
+          path: ${{ runner.temp }}/seen
